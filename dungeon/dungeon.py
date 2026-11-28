@@ -2,3273 +2,1749 @@ import pygame
 import random
 import math
 import json
-import os
 import sys
-from dataclasses import dataclass
+from collections import deque
 
 pygame.init()
 
-# ============================================================
-# DUNGEON ESCAPE - FOREST EDITION
-# ============================================================
+# ==================================================
+# SETTINGS
+# ==================================================
 
-WIDTH = 1100
-HEIGHT = 720
+TILE = 40
+COLS = 22
+ROWS = 16
+HUD_H = 100
+
+WIDTH = COLS * TILE
+HEIGHT = ROWS * TILE + HUD_H
+
 FPS = 60
-TILE = 32
-
-GRAVITY = 0.62
-MAX_FALL_SPEED = 15
-
-SAVE_PATH = "savegame.json"
-RECORD_PATH = "leaderboard.json"
+SAVE_FILE = "savegame.json"
 
 screen = pygame.display.set_mode((WIDTH, HEIGHT))
-pygame.display.set_caption("DUNGEON ESCAPE")
+pygame.display.set_caption("Dungeon Escape - Ultimate")
 clock = pygame.time.Clock()
 
-FONT = pygame.font.SysFont("consolas", 19)
-SMALL = pygame.font.SysFont("consolas", 14)
-MEDIUM = pygame.font.SysFont("consolas", 27, bold=True)
-BIG = pygame.font.SysFont("consolas", 52, bold=True)
+FONT = pygame.font.SysFont("segoeui", 22, bold=True)
+SMALL = pygame.font.SysFont("segoeui", 16, bold=True)
+BIG = pygame.font.SysFont("segoeui", 44, bold=True)
 
-WHITE = (240, 240, 240)
-BLACK = (12, 16, 19)
-GREEN = (80, 220, 110)
-RED = (235, 65, 65)
-BLUE = (70, 150, 255)
-YELLOW = (255, 215, 70)
-PURPLE = (180, 90, 255)
-ORANGE = (255, 135, 45)
-CYAN = (60, 220, 225)
+# ==================================================
+# COLORS
+# ==================================================
 
-DARK_GREEN = (20, 55, 35)
-FOREST_GREEN = (35, 95, 48)
-LIGHT_GREEN = (105, 165, 65)
-GRASS_GREEN = (125, 185, 65)
+WHITE = (240, 245, 255)
+BLACK = (10, 10, 15)
+GOLD = (255, 204, 55)
+GREEN = (70, 225, 145)
+RED = (240, 70, 100)
+BLUE = (65, 165, 255)
+CYAN = (130, 220, 255)
+ORANGE = (255, 120, 30)
 
-SOIL = (105, 66, 42)
-SOIL_DARK = (76, 45, 32)
-SOIL_LIGHT = (145, 91, 55)
+# ==================================================
+# THEMES
+# ==================================================
 
-STONE = (100, 103, 108)
-STONE_DARK = (65, 68, 75)
+THEMES = {
+    "DESERT": {
+        "floor1": (190, 145, 75),
+        "floor2": (210, 165, 95),
+        "wall": (110, 72, 38),
+        "edge": (160, 110, 60),
+        "obstacles": ["C", "R", "R", "B"]
+    },
+    "FOREST": {
+        "floor1": (35, 85, 48),
+        "floor2": (45, 105, 58),
+        "wall": (55, 45, 30),
+        "edge": (100, 75, 45),
+        "obstacles": ["T", "T", "B", "R"]
+    },
+    "CAVE": {
+        "floor1": (45, 48, 62),
+        "floor2": (55, 58, 75),
+        "wall": (30, 32, 42),
+        "edge": (95, 100, 125),
+        "obstacles": ["R", "R", "W"]
+    },
+    "ICE": {
+        "floor1": (115, 170, 205),
+        "floor2": (140, 195, 225),
+        "wall": (55, 95, 140),
+        "edge": (180, 225, 255),
+        "obstacles": ["I", "I", "R", "W"]
+    },
+    "RUINS": {
+        "floor1": (90, 85, 70),
+        "floor2": (110, 105, 85),
+        "wall": (50, 48, 42),
+        "edge": (145, 135, 110),
+        "obstacles": ["R", "P", "B", "R"]
+    }
+}
 
-# ============================================================
-# GENERAL FUNCTIONS
-# ============================================================
+THEME_NAMES = list(THEMES.keys())
 
-def clamp(value, minimum, maximum):
-    return max(minimum, min(value, maximum))
+# ==================================================
+# SAVE SYSTEM
+# ==================================================
 
-
-def distance(x1, y1, x2, y2):
-    return math.hypot(x2 - x1, y2 - y1)
-
-
-def load_json(path, default):
+def load_save():
     try:
-        with open(path, "r", encoding="utf-8") as file:
-            return json.load(file)
-    except (OSError, ValueError, TypeError):
-        return default
+        with open(SAVE_FILE, "r", encoding="utf-8") as file:
+            data = json.load(file)
+
+        checkpoint = int(data.get("checkpoint", 1))
+        best_level = int(data.get("best_level", 1))
+        best_score = int(data.get("best_score", 0))
+
+        checkpoint = max(1, min(20, checkpoint))
+
+        return checkpoint, best_level, best_score
+
+    except (FileNotFoundError, json.JSONDecodeError,
+            ValueError, TypeError):
+        return 1, 1, 0
 
 
-def save_json(path, data):
+def save_game():
+    data = {
+        "checkpoint": checkpoint,
+        "best_level": best_level,
+        "best_score": best_score
+    }
+
     try:
-        temporary = path + ".tmp"
-
-        with open(temporary, "w", encoding="utf-8") as file:
+        with open(SAVE_FILE, "w", encoding="utf-8") as file:
             json.dump(data, file, indent=4)
-
-        os.replace(temporary, path)
-
-    except (OSError, TypeError):
+    except OSError:
         pass
 
 
-def draw_text(surface, value, x, y, color=WHITE, font=FONT):
-    image = font.render(str(value), True, color)
-    surface.blit(image, (int(x), int(y)))
+saved_checkpoint, best_level, best_score = load_save()
+
+# ==================================================
+# GLOBAL VARIABLES
+# ==================================================
+
+world = []
+current_theme = "DESERT"
+
+player = pygame.Rect(
+    2 * TILE + 8,
+    2 * TILE + 8,
+    25,
+    30
+)
+
+# 0 = Right, 1 = Left, 2 = Up, 3 = Down
+facing = 0
+
+level = saved_checkpoint
+checkpoint = saved_checkpoint
+
+score = 0
+lives = 3
+has_key = False
+
+game_state = "playing"
+
+shoot_timer = 0
+damage_timer = 0
+
+enemies = []
+bullets = []
+coins = []
+
+enemy_projectiles = []
+warning_zones = []
+
+key_rect = pygame.Rect(0, 0, 20, 20)
+exit_rect = pygame.Rect(0, 0, TILE, TILE)
+
+# ==================================================
+# ABILITIES
+# ==================================================
+
+abilities = {
+    "damage": 1,
+    "speed": 235,
+    "fire_rate": 0.20,
+    "multishot": 1,
+    "max_lives": 3
+}
+
+ability_options = []
+ability_prices = []
+
+ABILITY_POOL = [
+    {
+        "name": "POWER SHOT",
+        "description": "Increase bullet damage",
+        "price": 150,
+        "type": "damage"
+    },
+    {
+        "name": "FAST RUNNER",
+        "description": "Increase movement speed",
+        "price": 120,
+        "type": "speed"
+    },
+    {
+        "name": "RAPID FIRE",
+        "description": "Shoot faster",
+        "price": 180,
+        "type": "fire_rate"
+    },
+    {
+        "name": "DOUBLE SHOT",
+        "description": "Shoot more bullets",
+        "price": 250,
+        "type": "multishot"
+    },
+    {
+        "name": "EXTRA LIFE",
+        "description": "Increase maximum lives",
+        "price": 300,
+        "type": "max_lives"
+    }
+]
 
 
-def centered_text(surface, value, y, color=WHITE, font=FONT):
-    image = font.render(str(value), True, color)
+def prepare_ability_selection():
+    global ability_options, ability_prices, game_state
 
-    surface.blit(
-        image,
-        (WIDTH // 2 - image.get_width() // 2, y)
+    ability_options = random.sample(ABILITY_POOL, 3)
+
+    ability_prices = [
+        ability["price"] + (level - 1) * 20
+        for ability in ability_options
+    ]
+
+    game_state = "choosing"
+
+
+def choose_ability(index):
+    global score, game_state, lives
+
+    if not 0 <= index < len(ability_options):
+        return
+
+    ability = ability_options[index]
+    price = ability_prices[index]
+
+    if score < price:
+        return
+
+    score -= price
+
+    kind = ability["type"]
+
+    if kind == "damage":
+        abilities["damage"] += 1
+
+    elif kind == "speed":
+        abilities["speed"] += 35
+
+    elif kind == "fire_rate":
+        abilities["fire_rate"] = max(
+            0.06,
+            abilities["fire_rate"] - 0.04
+        )
+
+    elif kind == "multishot":
+        abilities["multishot"] += 1
+
+    elif kind == "max_lives":
+        abilities["max_lives"] += 1
+        lives += 1
+
+    game_state = "playing"
+
+
+def draw_ability_menu():
+    overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    overlay.fill((5, 7, 15, 235))
+    screen.blit(overlay, (0, 0))
+
+    draw_text(
+        "CHOOSE YOUR ABILITY",
+        BIG,
+        GOLD,
+        WIDTH // 2,
+        170,
+        center=True
+    )
+
+    draw_text(
+        f"YOUR SCORE: {score}",
+        FONT,
+        CYAN,
+        WIDTH // 2,
+        225,
+        center=True
+    )
+
+    for i, ability in enumerate(ability_options):
+        box = pygame.Rect(
+            35 + i * 275,
+            300,
+            250,
+            230
+        )
+
+        pygame.draw.rect(
+            screen,
+            (25, 32, 55),
+            box,
+            border_radius=12
+        )
+
+        pygame.draw.rect(
+            screen,
+            BLUE,
+            box,
+            3,
+            border_radius=12
+        )
+
+        draw_text(
+            f"[{i + 1}]",
+            BIG,
+            GOLD,
+            box.centerx,
+            box.y + 35,
+            center=True
+        )
+
+        draw_text(
+            ability["name"],
+            FONT,
+            CYAN,
+            box.centerx,
+            box.y + 90,
+            center=True
+        )
+
+        draw_text(
+            ability["description"],
+            SMALL,
+            WHITE,
+            box.centerx,
+            box.y + 130,
+            center=True
+        )
+
+        price = ability_prices[i]
+
+        draw_text(
+            f"PRICE: {price}",
+            FONT,
+            GREEN if score >= price else RED,
+            box.centerx,
+            box.y + 175,
+            center=True
+        )
+
+    draw_text(
+        "PRESS 1, 2 OR 3 TO BUY",
+        SMALL,
+        WHITE,
+        WIDTH // 2,
+        590,
+        center=True
+    )
+
+    draw_text(
+        "You can skip with ENTER",
+        SMALL,
+        CYAN,
+        WIDTH // 2,
+        620,
+        center=True
     )
 
 
-def draw_panel(surface, rect, color=(20, 27, 30), alpha=225):
-    panel = pygame.Surface(
-        (rect.width, rect.height),
-        pygame.SRCALPHA
+# ==================================================
+# TEXT
+# ==================================================
+
+def draw_text(text, font, color, x, y, center=False):
+    image = font.render(str(text), True, color)
+    rect = image.get_rect()
+
+    if center:
+        rect.center = (x, y)
+    else:
+        rect.topleft = (x, y)
+
+    screen.blit(image, rect)
+
+
+# ==================================================
+# COLLISION
+# ==================================================
+
+def tile_blocked(rect):
+    left = max(0, rect.left // TILE)
+    right = min(COLS - 1, (rect.right - 1) // TILE)
+
+    top = max(0, rect.top // TILE)
+    bottom = min(ROWS - 1, (rect.bottom - 1) // TILE)
+
+    for y in range(top, bottom + 1):
+        for x in range(left, right + 1):
+            if world[y][x] != ".":
+                return True
+
+    return False
+
+
+def move_solid(rect, dx, dy):
+    mx = round(dx)
+    my = round(dy)
+
+    if mx == 0 and dx != 0:
+        mx = 1 if dx > 0 else -1
+
+    if my == 0 and dy != 0:
+        my = 1 if dy > 0 else -1
+
+    rect.x += mx
+
+    if tile_blocked(rect):
+        rect.x -= mx
+
+    rect.y += my
+
+    if tile_blocked(rect):
+        rect.y -= my
+
+
+# ==================================================
+# PATHFINDING
+# ==================================================
+
+def get_reachable_tiles(start):
+    queue = deque([start])
+    visited = {start}
+
+    directions = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+
+    while queue:
+        x, y = queue.popleft()
+
+        for dx, dy in directions:
+            nx = x + dx
+            ny = y + dy
+
+            if not (0 <= nx < COLS and 0 <= ny < ROWS):
+                continue
+
+            if world[ny][nx] != ".":
+                continue
+
+            if (nx, ny) not in visited:
+                visited.add((nx, ny))
+                queue.append((nx, ny))
+
+    return visited
+
+
+def find_path(start, goal):
+    if start == goal:
+        return []
+
+    queue = deque([start])
+    came_from = {start: None}
+
+    directions = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+
+    while queue:
+        current = queue.popleft()
+
+        if current == goal:
+            break
+
+        for dx, dy in directions:
+            nxt = (current[0] + dx, current[1] + dy)
+
+            if not (
+                0 <= nxt[0] < COLS
+                and 0 <= nxt[1] < ROWS
+            ):
+                continue
+
+            if world[nxt[1]][nxt[0]] != ".":
+                continue
+
+            if nxt not in came_from:
+                came_from[nxt] = current
+                queue.append(nxt)
+
+    if goal not in came_from:
+        return []
+
+    path = []
+    current = goal
+
+    while current != start:
+        path.append(current)
+        current = came_from[current]
+
+    path.reverse()
+    return path
+
+
+# ==================================================
+# MAP GENERATION
+# ==================================================
+
+def make_map(stage):
+    global world, current_theme
+
+    current_theme = THEME_NAMES[
+        (stage - 1) % len(THEME_NAMES)
+    ]
+
+    theme = THEMES[current_theme]
+
+    world = [
+        ["." for _ in range(COLS)]
+        for _ in range(ROWS)
+    ]
+
+    for y in range(ROWS):
+        for x in range(COLS):
+            if (
+                x == 0 or y == 0
+                or x == COLS - 1
+                or y == ROWS - 1
+            ):
+                world[y][x] = "#"
+
+    spawn = (2, 2)
+    exit_tile = (COLS - 3, ROWS - 3)
+
+    obstacle_count = min(15 + stage * 2, 60)
+
+    for _ in range(obstacle_count):
+        x = random.randint(2, COLS - 3)
+        y = random.randint(2, ROWS - 3)
+
+        if abs(x - spawn[0]) <= 2 and abs(y - spawn[1]) <= 2:
+            continue
+
+        if abs(x - exit_tile[0]) <= 2 and abs(y - exit_tile[1]) <= 2:
+            continue
+
+        world[y][x] = random.choice(theme["obstacles"])
+
+    for y in range(1, 5):
+        for x in range(1, 5):
+            world[y][x] = "."
+
+    for y in range(ROWS - 5, ROWS - 1):
+        for x in range(COLS - 5, COLS - 1):
+            world[y][x] = "."
+
+    x, y = spawn
+
+    while x != exit_tile[0]:
+        x += 1 if x < exit_tile[0] else -1
+        world[y][x] = "."
+
+    while y != exit_tile[1]:
+        y += 1 if y < exit_tile[1] else -1
+        world[y][x] = "."
+
+    return get_reachable_tiles(spawn)
+
+
+# ==================================================
+# MAP DRAWING
+# ==================================================
+
+def draw_map():
+    theme = THEMES[current_theme]
+    screen.fill((12, 14, 25))
+
+    for y in range(ROWS):
+        for x in range(COLS):
+            tile = pygame.Rect(
+                x * TILE,
+                y * TILE,
+                TILE,
+                TILE
+            )
+
+            kind = world[y][x]
+
+            if kind == ".":
+                color = (
+                    theme["floor1"]
+                    if (x + y) % 2 == 0
+                    else theme["floor2"]
+                )
+
+                pygame.draw.rect(screen, color, tile)
+
+            else:
+                pygame.draw.rect(screen, theme["wall"], tile)
+                pygame.draw.rect(screen, theme["edge"], tile, 2)
+
+                if kind == "T":
+                    pygame.draw.rect(
+                        screen,
+                        (75, 45, 25),
+                        (tile.centerx - 5, tile.y + 20, 10, 18)
+                    )
+
+                    pygame.draw.circle(
+                        screen,
+                        (25, 100, 45),
+                        (tile.centerx, tile.y + 15),
+                        17
+                    )
+
+                elif kind == "C":
+                    pygame.draw.rect(
+                        screen,
+                        (35, 125, 65),
+                        (tile.centerx - 5, tile.y + 8, 10, 28),
+                        border_radius=4
+                    )
+
+                elif kind == "R":
+                    pygame.draw.ellipse(
+                        screen,
+                        (100, 105, 115),
+                        (tile.x + 5, tile.y + 7, 30, 28)
+                    )
+
+                elif kind == "B":
+                    pygame.draw.circle(
+                        screen,
+                        (35, 115, 55),
+                        tile.center,
+                        14
+                    )
+
+                elif kind == "W":
+                    pygame.draw.rect(
+                        screen,
+                        (35, 115, 190),
+                        (tile.x + 3, tile.y + 5, 34, 30),
+                        border_radius=8
+                    )
+
+                elif kind == "I":
+                    pygame.draw.polygon(
+                        screen,
+                        (175, 230, 255),
+                        [
+                            (tile.centerx, tile.y + 3),
+                            (tile.x + 8, tile.y + 30),
+                            (tile.centerx, tile.y + 25),
+                            (tile.right - 8, tile.y + 30)
+                        ]
+                    )
+
+                elif kind == "P":
+                    pygame.draw.rect(
+                        screen,
+                        (155, 145, 120),
+                        (tile.x + 8, tile.y + 5, 24, 30)
+                    )
+
+
+# ==================================================
+# PLAYER DRAWING
+# ==================================================
+
+def draw_player(rect, direction):
+    pygame.draw.ellipse(
+        screen,
+        (8, 10, 18),
+        (rect.x - 3, rect.bottom - 4, rect.w + 6, 9)
     )
 
-    panel.fill((*color, alpha))
-
-    surface.blit(panel, rect.topleft)
+    # Legs
+    pygame.draw.rect(
+        screen,
+        (29, 38, 64),
+        (rect.x + 5, rect.bottom - 9, 8, 10),
+        border_radius=3
+    )
 
     pygame.draw.rect(
-        surface,
-        (90, 105, 100),
+        screen,
+        (29, 38, 64),
+        (rect.right - 13, rect.bottom - 9, 8, 10),
+        border_radius=3
+    )
+
+    # Armor
+    pygame.draw.rect(
+        screen,
+        BLUE,
+        (rect.x + 3, rect.y + 11, rect.w - 6, rect.h - 12),
+        border_radius=6
+    )
+
+    pygame.draw.rect(
+        screen,
+        (145, 210, 255),
+        (rect.x + 6, rect.y + 14, rect.w - 12, 6),
+        border_radius=2
+    )
+
+    # Helmet
+    pygame.draw.rect(
+        screen,
+        (194, 207, 230),
+        (rect.x + 5, rect.y + 1, rect.w - 10, 15),
+        border_radius=5
+    )
+
+    pygame.draw.rect(
+        screen,
+        (76, 94, 134),
+        (rect.x + 4, rect.y + 8, rect.w - 8, 5)
+    )
+
+    # Eyes
+    if direction == 0:
+        eye_x = rect.centerx + 5
+        eye_y = rect.y + 7
+    elif direction == 1:
+        eye_x = rect.centerx - 7
+        eye_y = rect.y + 7
+    elif direction == 2:
+        eye_x = rect.centerx - 2
+        eye_y = rect.y + 3
+    else:
+        eye_x = rect.centerx - 2
+        eye_y = rect.y + 10
+
+    pygame.draw.rect(
+        screen,
+        (20, 28, 45),
+        (eye_x, eye_y, 4, 3)
+    )
+
+    # Sword
+    if direction == 0:
+        pygame.draw.rect(
+            screen,
+            CYAN,
+            (rect.right - 1, rect.y + 17, 14, 4),
+            border_radius=2
+        )
+        pygame.draw.rect(
+            screen,
+            GOLD,
+            (rect.right - 3, rect.y + 14, 4, 10)
+        )
+
+    elif direction == 1:
+        pygame.draw.rect(
+            screen,
+            CYAN,
+            (rect.left - 13, rect.y + 17, 14, 4),
+            border_radius=2
+        )
+        pygame.draw.rect(
+            screen,
+            GOLD,
+            (rect.left - 1, rect.y + 14, 4, 10)
+        )
+
+    elif direction == 2:
+        pygame.draw.rect(
+            screen,
+            CYAN,
+            (rect.centerx - 2, rect.top - 15, 4, 17),
+            border_radius=2
+        )
+        pygame.draw.rect(
+            screen,
+            GOLD,
+            (rect.centerx - 5, rect.top - 2, 10, 4)
+        )
+
+    elif direction == 3:
+        pygame.draw.rect(
+            screen,
+            CYAN,
+            (rect.centerx - 2, rect.bottom - 2, 4, 17),
+            border_radius=2
+        )
+        pygame.draw.rect(
+            screen,
+            GOLD,
+            (rect.centerx - 5, rect.bottom - 3, 10, 4)
+        )
+
+
+# ==================================================
+# ENEMY DRAWING
+# ==================================================
+
+def draw_monster(enemy):
+    rect = enemy["rect"]
+    kind = enemy["kind"]
+
+    colors = {
+        "slime": (45, 190, 100),
+        "skeleton": (210, 210, 220),
+        "demon": (130, 30, 55),
+        "ghost": (175, 210, 255),
+        "orc": (90, 130, 45),
+        "archer": (70, 100, 160),
+        "fire_mage": (110, 35, 150),
+        "jumper": (190, 90, 35),
+        "brute": (80, 80, 90)
+    }
+
+    pygame.draw.ellipse(
+        screen,
+        (8, 10, 18),
+        (rect.x - 3, rect.bottom - 4, rect.w + 6, 9)
+    )
+
+    pygame.draw.rect(
+        screen,
+        colors.get(kind, RED),
         rect,
-        1,
         border_radius=8
     )
 
+    eye_color = GOLD if kind == "demon" else RED
 
-def draw_bar(surface, x, y, width, height, value, maximum, color):
-    pygame.draw.rect(
-        surface,
-        (35, 38, 42),
-        (x, y, width, height),
-        border_radius=4
+    pygame.draw.circle(
+        screen,
+        eye_color,
+        (rect.x + 9, rect.y + 12),
+        3
     )
 
-    if maximum <= 0:
+    pygame.draw.circle(
+        screen,
+        eye_color,
+        (rect.right - 9, rect.y + 12),
+        3
+    )
+
+    # Health bar
+    pygame.draw.rect(
+        screen,
+        (50, 20, 30),
+        (rect.x, rect.y - 7, rect.w, 4)
+    )
+
+    current_w = int(rect.w * enemy["hp"] / enemy["max_hp"])
+
+    pygame.draw.rect(
+        screen,
+        GREEN,
+        (rect.x, rect.y - 7, current_w, 4)
+    )
+
+
+# ==================================================
+# LEVEL CREATION
+# ==================================================
+
+def random_open_tile(occupied, reachable):
+    tiles = list(reachable)
+    random.shuffle(tiles)
+
+    for x, y in tiles:
+        rect = pygame.Rect(
+            x * TILE + 7,
+            y * TILE + 7,
+            26,
+            28
+        )
+
+        if any(rect.colliderect(other) for other in occupied):
+            continue
+
+        return rect
+
+    return pygame.Rect(12 * TILE, 7 * TILE, 26, 28)
+
+
+def create_level(stage):
+    global enemies, coins, bullets
+    global enemy_projectiles, warning_zones
+    global key_rect, exit_rect
+
+    bullets = []
+    enemies = []
+    coins = []
+
+    enemy_projectiles = []
+    warning_zones = []
+
+    reachable = make_map(stage)
+
+    exit_rect = pygame.Rect(
+        (COLS - 3) * TILE,
+        (ROWS - 3) * TILE,
+        TILE,
+        TILE
+    )
+
+    possible_keys = list(
+        reachable - {
+            (2, 2),
+            (COLS - 3, ROWS - 3)
+        }
+    )
+
+    key_tile = random.choice(possible_keys)
+
+    key_rect = pygame.Rect(
+        key_tile[0] * TILE + 10,
+        key_tile[1] * TILE + 10,
+        20,
+        20
+    )
+
+    occupied = [
+        pygame.Rect(2 * TILE, 2 * TILE, 55, 60),
+        exit_rect,
+        key_rect
+    ]
+
+    if stage <= 3:
+        available = ["slime", "skeleton"]
+
+    elif stage <= 6:
+        available = ["slime", "skeleton", "orc"]
+
+    elif stage <= 10:
+        available = ["skeleton", "orc", "archer"]
+
+    elif stage <= 14:
+        available = ["archer", "fire_mage", "jumper", "ghost"]
+
+    else:
+        available = [
+            "archer",
+            "fire_mage",
+            "jumper",
+            "brute",
+            "demon",
+            "orc"
+        ]
+
+    enemy_count = min(3 + stage, 15)
+
+    enemy_speed = 55 + stage * 3
+    enemy_hp = 1 + (stage - 1) // 4
+
+    for _ in range(enemy_count):
+        er = random_open_tile(occupied, reachable)
+        occupied.append(er)
+
+        kind = random.choice(available)
+
+        enemies.append({
+            "rect": er,
+            "hp": enemy_hp,
+            "max_hp": enemy_hp,
+            "speed": enemy_speed + random.randint(-8, 12),
+            "kind": kind,
+            "path_timer": random.random(),
+            "path": [],
+            "attack_cd": random.uniform(1.5, 3.5)
+        })
+
+    for _ in range(5 + stage // 2):
+        coin_rect = random_open_tile(occupied, reachable)
+
+        coin_rect = pygame.Rect(
+            coin_rect.x + 6,
+            coin_rect.y + 6,
+            14,
+            14
+        )
+
+        occupied.append(coin_rect)
+        coins.append(coin_rect)
+
+    # Choose an ability at the beginning of the level
+    prepare_ability_selection()
+
+
+# ==================================================
+# ENEMY MOVEMENT
+# ==================================================
+
+def update_enemy_path(enemy, dt):
+    enemy["path_timer"] -= dt
+
+    if enemy["path_timer"] <= 0:
+        enemy["path_timer"] = 0.30
+
+        start = (
+            enemy["rect"].centerx // TILE,
+            enemy["rect"].centery // TILE
+        )
+
+        goal = (
+            player.centerx // TILE,
+            player.centery // TILE
+        )
+
+        enemy["path"] = find_path(start, goal)
+
+    path = enemy.get("path", [])
+
+    if not path:
         return
 
-    ratio = clamp(value / maximum, 0, 1)
+    target_x = path[0][0] * TILE + TILE // 2
+    target_y = path[0][1] * TILE + TILE // 2
 
-    pygame.draw.rect(
-        surface,
-        color,
-        (x, y, int(width * ratio), height),
-        border_radius=4
+    vx = target_x - enemy["rect"].centerx
+    vy = target_y - enemy["rect"].centery
+
+    distance = math.hypot(vx, vy)
+
+    if distance < 4:
+        enemy["path"] = path[1:]
+        return
+
+    speed = enemy["speed"]
+
+    move_solid(
+        enemy["rect"],
+        vx / distance * speed * dt,
+        vy / distance * speed * dt
     )
 
 
-def random_color(base, amount=15):
-    return tuple(
-        clamp(channel + random.randint(-amount, amount), 0, 255)
-        for channel in base
-    )
+# ==================================================
+# DAMAGE
+# ==================================================
 
+def damage_player(amount=1):
+    global lives, damage_timer, game_state
 
-def create_surface(width, height, color=None):
-    surface = pygame.Surface(
-        (width, height),
-        pygame.SRCALPHA
-    )
+    if damage_timer > 0:
+        return
 
-    if color:
-        surface.fill(color)
+    lives -= amount
+    damage_timer = 1.2
 
-    return surface
+    if lives <= 0:
+        lives = 0
+        game_state = "lost"
 
 
-# ============================================================
-# PARTICLES
-# ============================================================
+# ==================================================
+# ENEMY ATTACKS
+# ==================================================
 
-class Particle:
-    def __init__(
-        self,
-        x,
-        y,
-        color,
-        count=10,
-        speed=4,
-        gravity=0.12,
-        size=4
-    ):
-        self.items = []
+def enemy_attack(enemy):
+    kind = enemy["kind"]
+    rect = enemy["rect"]
 
-        for _ in range(count):
-            angle = random.random() * math.tau
-            velocity = random.uniform(0.5, speed)
+    if kind == "archer":
+        dx = player.centerx - rect.centerx
+        dy = player.centery - rect.centery
 
-            self.items.append({
-                "x": float(x),
-                "y": float(y),
-                "vx": math.cos(angle) * velocity,
-                "vy": math.sin(angle) * velocity,
-                "life": random.randint(18, 45),
-                "maximum": 45,
-                "color": color,
-                "size": random.randint(2, size),
-                "gravity": gravity
-            })
+        distance = max(1, math.hypot(dx, dy))
 
-    def update(self):
-        for particle in self.items:
-            particle["x"] += particle["vx"]
-            particle["y"] += particle["vy"]
+        enemy_projectiles.append({
+            "x": rect.centerx,
+            "y": rect.centery,
+            "dx": dx / distance * 230,
+            "dy": dy / distance * 230,
+            "type": "arrow"
+        })
 
-            particle["vy"] += particle["gravity"]
-
-            particle["vx"] *= 0.98
-
-            particle["life"] -= 1
-
-        self.items = [
-            particle
-            for particle in self.items
-            if particle["life"] > 0
-        ]
-
-    def draw(self, camera):
-        for particle in self.items:
-            x = int(particle["x"] - camera.x)
-            y = int(particle["y"] - camera.y)
-
-            size = particle["size"]
-
-            pygame.draw.rect(
-                screen,
-                particle["color"],
-                (x, y, size, size)
-            )
-
-
-class ParticleManager:
-    def __init__(self):
-        self.effects = []
-
-    def add(self, x, y, color, count=10, speed=4, gravity=0.12):
-        self.effects.append(
-            Particle(
-                x,
-                y,
-                color,
-                count,
-                speed,
-                gravity
-            )
-        )
-
-    def update(self):
-        for effect in self.effects:
-            effect.update()
-
-        self.effects = [
-            effect
-            for effect in self.effects
-            if effect.items
-        ]
-
-    def draw(self, camera):
-        for effect in self.effects:
-            effect.draw(camera)
-
-
-# ============================================================
-# CAMERA
-# ============================================================
-
-@dataclass
-class Camera:
-    x: float = 0
-    y: float = 0
-    shake: float = 0
-
-    def follow(self, target, world_width, world_height):
-        target_x = target.centerx - WIDTH // 2
-        target_y = target.centery - HEIGHT // 2
-
-        target_x = clamp(
-            target_x,
-            0,
-            max(0, world_width - WIDTH)
-        )
-
-        target_y = clamp(
-            target_y,
-            0,
-            max(0, world_height - HEIGHT)
-        )
-
-        self.x += (target_x - self.x) * 0.12
-        self.y += (target_y - self.y) * 0.12
-
-        if self.shake > 0:
-            self.shake -= 1
-
-    def apply(self, rect):
-        offset_x = random.uniform(-self.shake, self.shake)
-        offset_y = random.uniform(-self.shake, self.shake)
-
-        return pygame.Rect(
-            int(rect.x - self.x + offset_x),
-            int(rect.y - self.y + offset_y),
-            rect.width,
-            rect.height
-        )
-
-    def position(self, x, y):
-        return (
-            int(x - self.x),
-            int(y - self.y)
-        )
-
-
-# ============================================================
-# PROCEDURAL GRAPHICS
-# ============================================================
-
-class Graphics:
-    def __init__(self):
-        self.tiles = {}
-        self.trees = {}
-        self.bushes = {}
-        self.rocks = {}
-
-        self.generate_tiles()
-        self.generate_trees()
-        self.generate_bushes()
-        self.generate_rocks()
-
-    def generate_tiles(self):
-        for kind in ("grass", "dirt", "stone", "platform"):
-            tile = create_surface(TILE, TILE)
-
-            if kind == "grass":
-                tile.fill(SOIL)
-
-                pygame.draw.rect(
-                    tile,
-                    GRASS_GREEN,
-                    (0, 0, TILE, 8)
-                )
-
-                pygame.draw.rect(
-                    tile,
-                    LIGHT_GREEN,
-                    (0, 0, TILE, 3)
-                )
-
-                for x in range(0, TILE, 5):
-                    pygame.draw.line(
-                        tile,
-                        random_color(GRASS_GREEN),
-                        (x, 7),
-                        (x + random.randint(-2, 2), 10),
-                        2
-                    )
-
-                self.add_dirt_details(tile)
-
-            elif kind == "dirt":
-                tile.fill(SOIL)
-
-                self.add_dirt_details(tile)
-
-            elif kind == "stone":
-                tile.fill(STONE)
-
-                pygame.draw.rect(
-                    tile,
-                    STONE_DARK,
-                    (0, 0, TILE, 3)
-                )
-
-                pygame.draw.line(
-                    tile,
-                    (130, 133, 140),
-                    (3, 7),
-                    (25, 7),
-                    2
-                )
-
-                pygame.draw.line(
-                    tile,
-                    STONE_DARK,
-                    (16, 0),
-                    (16, 15),
-                    2
-                )
-
-            elif kind == "platform":
-                tile.fill((0, 0, 0, 0))
-
-                pygame.draw.rect(
-                    tile,
-                    SOIL_DARK,
-                    (0, 7, TILE, 25)
-                )
-
-                pygame.draw.rect(
-                    tile,
-                    GRASS_GREEN,
-                    (0, 0, TILE, 9)
-                )
-
-                pygame.draw.line(
-                    tile,
-                    LIGHT_GREEN,
-                    (0, 2),
-                    (TILE, 2),
-                    2
-                )
-
-                self.add_dirt_details(tile, 8)
-
-            self.tiles[kind] = tile
-
-    def add_dirt_details(self, surface, offset=0):
-        for _ in range(12):
-            x = random.randint(1, TILE - 4)
-            y = random.randint(10 + offset, TILE - 4)
-
-            radius = random.randint(1, 3)
-
-            pygame.draw.circle(
-                surface,
-                random.choice(
-                    [
-                        SOIL_DARK,
-                        SOIL_LIGHT,
-                        (90, 55, 37),
-                        (125, 77, 49)
-                    ]
-                ),
-                (x, y),
-                radius
-            )
-
-    def generate_trees(self):
-        for size in ("large", "medium", "small"):
-            dimensions = {
-                "large": (120, 155),
-                "medium": (85, 110),
-                "small": (55, 70)
-            }
-
-            width, height = dimensions[size]
-
-            tree = create_surface(width, height)
-
-            trunk_width = max(8, width // 9)
-
-            pygame.draw.polygon(
-                tree,
-                (105, 66, 38),
-                [
-                    (width // 2 - trunk_width // 2, height),
-                    (width // 2 - trunk_width, height // 2),
-                    (width // 2 - 3, height // 3),
-                    (width // 2 + 3, height // 3),
-                    (width // 2 + trunk_width, height // 2),
-                    (width // 2 + trunk_width // 2, height)
-                ]
-            )
-
-            pygame.draw.line(
-                tree,
-                (145, 95, 55),
-                (width // 2, height // 2),
-                (width // 2 - 10, height // 3),
-                4
-            )
-
-            pygame.draw.line(
-                tree,
-                (145, 95, 55),
-                (width // 2, height // 2),
-                (width // 2 + 12, height // 3),
-                4
-            )
-
-            for _ in range(30):
-                x = random.randint(0, width)
-                y = random.randint(0, height // 2 + 25)
-
-                radius = random.randint(
-                    max(5, width // 12),
-                    max(8, width // 5)
-                )
-
-                color = random.choice(
-                    [
-                        (30, 95, 38),
-                        (38, 115, 43),
-                        (48, 135, 48),
-                        (65, 150, 55),
-                        (80, 155, 60)
-                    ]
-                )
-
-                pygame.draw.circle(
-                    tree,
-                    color,
-                    (x, y),
-                    radius
-                )
-
-            self.trees[size] = tree
-
-    def generate_bushes(self):
-        for size, width, height in (
-            ("large", 100, 55),
-            ("medium", 65, 38),
-            ("small", 38, 25)
-        ):
-            bush = create_surface(width, height)
-
-            for _ in range(18):
-                x = random.randint(5, width - 5)
-                y = random.randint(5, height - 5)
-
-                pygame.draw.circle(
-                    bush,
-                    random.choice(
-                        [
-                            (35, 100, 35),
-                            (50, 125, 40),
-                            (65, 145, 45),
-                            (90, 155, 50)
-                        ]
-                    ),
-                    (x, y),
-                    random.randint(5, 12)
-                )
-
-            self.bushes[size] = bush
-
-    def generate_rocks(self):
-        for size, radius in (
-            ("large", 26),
-            ("medium", 17),
-            ("small", 10)
-        ):
-            rock = create_surface(radius * 3, radius * 2)
-
-            points = [
-                (radius // 2, radius * 2 - 4),
-                (radius // 3, radius),
-                (radius, 3),
-                (radius * 2, radius // 3),
-                (radius * 3 - 3, radius),
-                (radius * 3 - 5, radius * 2 - 4)
-            ]
-
-            pygame.draw.polygon(
-                rock,
-                (105, 110, 112),
-                points
-            )
-
-            pygame.draw.polygon(
-                rock,
-                (155, 160, 158),
-                [
-                    points[0],
-                    points[1],
-                    points[2],
-                    points[3],
-                    points[4]
-                ]
-            )
-
-            pygame.draw.line(
-                rock,
-                (75, 80, 82),
-                points[2],
-                points[4],
-                2
-            )
-
-            self.rocks[size] = rock
-
-
-GRAPHICS = Graphics()
-
-
-# ============================================================
-# WORLD TILES
-# ============================================================
-
-class Tile:
-    def __init__(self, x, y, kind="grass"):
-        self.rect = pygame.Rect(
-            x,
-            y,
+    elif kind == "fire_mage":
+        target = pygame.Rect(
+            (player.centerx // TILE) * TILE,
+            (player.centery // TILE) * TILE,
             TILE,
             TILE
         )
 
-        self.kind = kind
+        warning_zones.append({
+            "rect": target,
+            "timer": 0.75,
+            "type": "fire"
+        })
 
-        self.solid = kind in (
-            "grass",
-            "dirt",
-            "stone",
-            "platform"
+    elif kind == "jumper":
+        target = pygame.Rect(
+            (player.centerx // TILE) * TILE,
+            (player.centery // TILE) * TILE,
+            TILE,
+            TILE
         )
 
-    def draw(self, camera):
-        rect = camera.apply(self.rect)
+        warning_zones.append({
+            "rect": target,
+            "timer": 0.85,
+            "type": "jump"
+        })
+
+    elif kind == "brute":
+        if rect.inflate(35, 35).colliderect(player):
+            damage_player()
+
+    elif kind == "demon":
+        dx = player.centerx - rect.centerx
+        dy = player.centery - rect.centery
+
+        distance = max(1, math.hypot(dx, dy))
+
+        enemy_projectiles.append({
+            "x": rect.centerx,
+            "y": rect.centery,
+            "dx": dx / distance * 180,
+            "dy": dy / distance * 180,
+            "type": "fireball"
+        })
+
+
+def update_enemy_attacks(dt):
+    for enemy in enemies:
+        enemy["attack_cd"] -= dt
+
+        if enemy["attack_cd"] <= 0:
+            enemy_attack(enemy)
+
+            cooldown = max(0.65, 3.0 - level * 0.09)
+
+            enemy["attack_cd"] = random.uniform(
+                cooldown,
+                cooldown + 1.0
+            )
+
+    for projectile in enemy_projectiles[:]:
+        projectile["x"] += projectile["dx"] * dt
+        projectile["y"] += projectile["dy"] * dt
+
+        projectile_rect = pygame.Rect(
+            int(projectile["x"] - 6),
+            int(projectile["y"] - 6),
+            12,
+            12
+        )
+
+        if projectile_rect.colliderect(player):
+            damage_player()
+            enemy_projectiles.remove(projectile)
+            continue
 
         if (
-            rect.right < -TILE
-            or rect.left > WIDTH + TILE
-            or rect.bottom < -TILE
-            or rect.top > HEIGHT + TILE
+            projectile["x"] < 0
+            or projectile["x"] > WIDTH
+            or projectile["y"] < 0
+            or projectile["y"] > ROWS * TILE
         ):
-            return
+            enemy_projectiles.remove(projectile)
 
-        tile = GRAPHICS.tiles.get(self.kind)
+    for warning in warning_zones[:]:
+        warning["timer"] -= dt
 
-        if tile:
-            screen.blit(tile, rect)
+        if warning["timer"] <= 0:
+            if warning["rect"].colliderect(player):
+                damage_player()
+
+            warning_zones.remove(warning)
 
 
-# ============================================================
-# DECORATIONS
-# ============================================================
+# ==================================================
+# GAME STATE
+# ==================================================
 
-class Decoration:
-    def __init__(self, x, y, kind, size="medium"):
-        self.x = x
-        self.y = y
-        self.kind = kind
-        self.size = size
+def restart_at_checkpoint():
+    global level, lives, has_key, game_state
+    global shoot_timer, damage_timer
 
-        self.phase = random.random() * math.tau
+    level = checkpoint
 
-    def draw(self, camera):
-        x, y = camera.position(self.x, self.y)
+    lives = min(3, abilities["max_lives"])
+    has_key = False
+    game_state = "playing"
 
+    player.x = 2 * TILE + 8
+    player.y = 2 * TILE + 8
+
+    shoot_timer = 0
+    damage_timer = 0
+
+    create_level(level)
+
+
+def start_new_run():
+    global level, checkpoint, lives, score
+    global has_key, game_state, facing
+
+    level = 1
+    checkpoint = 1
+    lives = 3
+    score = 0
+    has_key = False
+    game_state = "playing"
+    facing = 0
+
+    abilities["damage"] = 1
+    abilities["speed"] = 235
+    abilities["fire_rate"] = 0.20
+    abilities["multishot"] = 1
+    abilities["max_lives"] = 3
+
+    save_game()
+    restart_at_checkpoint()
+
+
+def save_checkpoint_if_needed():
+    global checkpoint
+
+    if level in (6, 11, 16):
+        checkpoint = level
+        save_game()
+
+
+# ==================================================
+# FIRST LEVEL
+# ==================================================
+
+create_level(level)
+
+# ==================================================
+# MAIN LOOP
+# ==================================================
+
+while True:
+    dt = clock.tick(FPS) / 1000
+
+    # EVENTS
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            pygame.quit()
+            sys.exit()
+
+        if event.type == pygame.KEYDOWN:
+
+            if event.key == pygame.K_ESCAPE:
+                pygame.quit()
+                sys.exit()
+
+            if game_state == "choosing":
+                if event.key == pygame.K_1:
+                    choose_ability(0)
+
+                elif event.key == pygame.K_2:
+                    choose_ability(1)
+
+                elif event.key == pygame.K_3:
+                    choose_ability(2)
+
+                elif event.key == pygame.K_RETURN:
+                    game_state = "playing"
+
+            if (
+                event.key == pygame.K_r
+                and game_state in ("lost", "won_all")
+            ):
+                start_new_run()
+
+            if event.key == pygame.K_c and game_state == "lost":
+                restart_at_checkpoint()
+
+            # Shoot in the direction player is facing
+            if (
+                event.key == pygame.K_SPACE
+                and game_state == "playing"
+                and shoot_timer <= 0
+            ):
+
+                for shot in range(abilities["multishot"]):
+                    bullet = pygame.Rect(
+                        player.centerx - 6,
+                        player.centery - 4,
+                        16,
+                        8
+                    )
+
+                    if facing == 0:
+                        bullet.center = (
+                            player.right + 8,
+                            player.centery
+                        )
+                        dx, dy = 9, 0
+
+                    elif facing == 1:
+                        bullet.center = (
+                            player.left - 8,
+                            player.centery
+                        )
+                        dx, dy = -9, 0
+
+                    elif facing == 2:
+                        bullet.center = (
+                            player.centerx,
+                            player.top - 8
+                        )
+                        dx, dy = 0, -9
+
+                    else:
+                        bullet.center = (
+                            player.centerx,
+                            player.bottom + 8
+                        )
+                        dx, dy = 0, 9
+
+                    bullets.append({
+                        "rect": bullet,
+                        "dx": dx,
+                        "dy": dy
+                    })
+
+                shoot_timer = abilities["fire_rate"]
+
+    # ==================================================
+    # UPDATE
+    # ==================================================
+
+    if game_state == "playing":
+
+        shoot_timer = max(0, shoot_timer - dt)
+        damage_timer = max(0, damage_timer - dt)
+
+        keys = pygame.key.get_pressed()
+
+        dx = int(
+            keys[pygame.K_d] or keys[pygame.K_RIGHT]
+        ) - int(
+            keys[pygame.K_a] or keys[pygame.K_LEFT]
+        )
+
+        dy = int(
+            keys[pygame.K_s] or keys[pygame.K_DOWN]
+        ) - int(
+            keys[pygame.K_w] or keys[pygame.K_UP]
+        )
+
+        # Direction follows movement
+        if dx > 0:
+            facing = 0
+
+        elif dx < 0:
+            facing = 1
+
+        elif dy < 0:
+            facing = 2
+
+        elif dy > 0:
+            facing = 3
+
+        if dx or dy:
+            length = math.hypot(dx, dy)
+
+            move_solid(
+                player,
+                dx / length * abilities["speed"] * dt,
+                dy / length * abilities["speed"] * dt
+            )
+
+        # PLAYER BULLETS
+        for bullet in bullets[:]:
+            bullet["rect"].x += bullet["dx"]
+            bullet["rect"].y += bullet["dy"]
+
+            if (
+                bullet["rect"].right < 0
+                or bullet["rect"].left > WIDTH
+                or bullet["rect"].bottom < 0
+                or bullet["rect"].top > ROWS * TILE
+                or tile_blocked(bullet["rect"])
+            ):
+                bullets.remove(bullet)
+                continue
+
+            hit = False
+
+            for enemy in enemies[:]:
+                if bullet["rect"].colliderect(enemy["rect"]):
+                    enemy["hp"] -= abilities["damage"]
+                    hit = True
+
+                    if enemy["hp"] <= 0:
+                        enemies.remove(enemy)
+
+                        score += 50 + level * 5
+                        best_score = max(best_score, score)
+
+                        if random.random() < 0.6:
+                            coins.append(pygame.Rect(
+                                enemy["rect"].centerx - 7,
+                                enemy["rect"].centery - 7,
+                                14,
+                                14
+                            ))
+
+                    break
+
+            if hit and bullet in bullets:
+                bullets.remove(bullet)
+
+        # ENEMY MOVEMENT
+        for enemy in enemies:
+            update_enemy_path(enemy, dt)
+
+        # ENEMY ATTACKS
+        update_enemy_attacks(dt)
+
+        # CONTACT DAMAGE
+        for enemy in enemies:
+            if player.colliderect(enemy["rect"]):
+                if damage_timer <= 0:
+                    damage_player()
+
+                    vx = player.centerx - enemy["rect"].centerx
+                    vy = player.centery - enemy["rect"].centery
+
+                    distance = max(1, math.hypot(vx, vy))
+
+                    player.x += int(vx / distance * 30)
+                    player.y += int(vy / distance * 30)
+
+                    player.clamp_ip(pygame.Rect(
+                        TILE,
+                        TILE,
+                        WIDTH - TILE * 2,
+                        ROWS * TILE - TILE * 2
+                    ))
+
+        # KEY
+        if not has_key and player.colliderect(key_rect):
+            has_key = True
+            score += 100
+
+        # COINS
+        for coin in coins[:]:
+            if player.colliderect(coin):
+                coins.remove(coin)
+                score += 10
+
+        # EXIT
         if (
-            x < -200
-            or x > WIDTH + 200
-            or y < -200
-            or y > HEIGHT + 200
+            player.colliderect(exit_rect)
+            and has_key
+            and not enemies
         ):
-            return
 
-        if self.kind == "tree":
-            image = GRAPHICS.trees[self.size]
+            if level >= 20:
+                game_state = "won_all"
 
-            screen.blit(
-                image,
-                (
-                    x - image.get_width() // 2,
-                    y - image.get_height()
-                )
-            )
+                best_level = 20
+                best_score = max(best_score, score)
 
-        elif self.kind == "bush":
-            image = GRAPHICS.bushes[self.size]
+                save_game()
 
-            screen.blit(
-                image,
-                (
-                    x - image.get_width() // 2,
-                    y - image.get_height()
-                )
-            )
+            else:
+                level += 1
 
-        elif self.kind == "rock":
-            image = GRAPHICS.rocks[self.size]
+                best_level = max(best_level, level)
 
-            screen.blit(
-                image,
-                (
-                    x - image.get_width() // 2,
-                    y - image.get_height()
-                )
-            )
+                has_key = False
+                lives = min(abilities["max_lives"], lives + 1)
 
-        elif self.kind == "mushroom":
-            self.draw_mushroom(x, y)
+                player.x = 2 * TILE + 8
+                player.y = 2 * TILE + 8
 
-        elif self.kind == "grass":
-            self.draw_grass(x, y)
+                create_level(level)
 
-        elif self.kind == "stump":
-            pygame.draw.rect(
-                screen,
-                (105, 65, 38),
-                (x - 13, y - 15, 26, 17),
-                border_radius=5
-            )
+                save_checkpoint_if_needed()
+                save_game()
 
-            pygame.draw.ellipse(
-                screen,
-                (170, 115, 70),
-                (x - 13, y - 19, 26, 9)
-            )
+    # ==================================================
+    # DRAW
+    # ==================================================
 
-            pygame.draw.ellipse(
-                screen,
-                (100, 65, 40),
-                (x - 7, y - 17, 14, 5)
-            )
+    draw_map()
 
-    def draw_mushroom(self, x, y):
+    # EXIT
+    pygame.draw.rect(
+        screen,
+        (75, 45, 35),
+        exit_rect,
+        border_radius=5
+    )
+
+    exit_color = GREEN if has_key and not enemies else RED
+
+    pygame.draw.rect(
+        screen,
+        exit_color,
+        (
+            exit_rect.x + 7,
+            exit_rect.y + 5,
+            26,
+            30
+        ),
+        border_radius=4
+    )
+
+    pygame.draw.circle(
+        screen,
+        GOLD,
+        (exit_rect.right - 10, exit_rect.centery),
+        3
+    )
+
+    # KEY
+    if not has_key:
+        pygame.draw.circle(screen, GOLD, key_rect.center, 10)
+        pygame.draw.circle(screen, (255, 240, 160), key_rect.center, 4)
+
         pygame.draw.rect(
             screen,
-            (235, 225, 190),
-            (x - 3, y - 12, 6, 12)
+            GOLD,
+            (
+                key_rect.centerx + 6,
+                key_rect.centery - 2,
+                10,
+                4
+            )
         )
 
-        pygame.draw.ellipse(
+        pygame.draw.rect(
             screen,
-            random.choice(
-                [
-                    (190, 55, 50),
-                    (235, 80, 125),
-                    (230, 150, 45)
-                ]
-            ),
-            (x - 10, y - 19, 20, 12)
+            GOLD,
+            (
+                key_rect.centerx + 12,
+                key_rect.centery - 2,
+                3,
+                7
+            )
+        )
+
+    # COINS
+    for coin in coins:
+        pygame.draw.circle(screen, GOLD, coin.center, 8)
+        pygame.draw.circle(screen, (255, 240, 160), coin.center, 3)
+
+    # PLAYER BULLETS
+    for bullet in bullets:
+        pygame.draw.rect(
+            screen,
+            CYAN,
+            bullet["rect"],
+            border_radius=4
+        )
+
+    # ENEMY PROJECTILES
+    for projectile in enemy_projectiles:
+        color = (
+            (220, 220, 230)
+            if projectile["type"] == "arrow"
+            else ORANGE
         )
 
         pygame.draw.circle(
             screen,
-            WHITE,
-            (x - 4, y - 14),
-            2
+            color,
+            (int(projectile["x"]), int(projectile["y"])),
+            7
         )
 
-    def draw_grass(self, x, y):
-        for offset in (-6, 0, 6):
-            pygame.draw.line(
-                screen,
-                (90, 145, 55),
-                (x + offset, y),
-                (x + offset - 3, y - random.randint(5, 12)),
-                2
-            )
+    # WARNING ZONES
+    for warning in warning_zones:
+        rect = warning["rect"]
 
+        pygame.draw.rect(screen, (210, 30, 40), rect)
+        pygame.draw.rect(screen, (255, 100, 100), rect, 3)
 
-# ============================================================
-# BACKGROUND
-# ============================================================
+        bar_width = int(TILE * warning["timer"] / 0.85)
 
-class Background:
-    def __init__(self):
-        self.clouds = []
+        pygame.draw.rect(
+            screen,
+            WHITE,
+            (rect.x, rect.y, bar_width, 5)
+        )
 
-        for _ in range(12):
-            self.clouds.append({
-                "x": random.randint(0, WIDTH),
-                "y": random.randint(45, 230),
-                "speed": random.uniform(0.1, 0.4),
-                "size": random.randint(25, 55)
-            })
+    # ENEMIES
+    for enemy in enemies:
+        draw_monster(enemy)
 
-        self.mountains = []
+    # PLAYER
+    if damage_timer <= 0 or int(damage_timer * 12) % 2 == 0:
+        draw_player(player, facing)
 
-        for i in range(10):
-            self.mountains.append({
-                "x": i * 250,
-                "height": random.randint(100, 220),
-                "width": random.randint(180, 300)
-            })
+    # ==================================================
+    # HUD
+    # ==================================================
 
-    def update(self):
-        for cloud in self.clouds:
-            cloud["x"] -= cloud["speed"]
+    hud_y = ROWS * TILE
 
-            if cloud["x"] < -120:
-                cloud["x"] = WIDTH + 100
+    pygame.draw.rect(
+        screen,
+        (17, 20, 34),
+        (0, hud_y, WIDTH, HUD_H)
+    )
 
-    def draw(self, camera, level):
-        screen.fill((115, 180, 210))
+    pygame.draw.line(
+        screen,
+        (100, 110, 160),
+        (0, hud_y),
+        (WIDTH, hud_y),
+        3
+    )
 
-        self.draw_sky()
-        self.draw_clouds(camera)
-        self.draw_mountains(camera)
-        self.draw_far_forest(camera)
-        self.draw_fog(camera)
+    draw_text(
+        f"LEVEL {level}/20",
+        FONT,
+        CYAN,
+        18,
+        hud_y + 12
+    )
 
-    def draw_sky(self):
-        for y in range(0, HEIGHT, 4):
-            ratio = y / HEIGHT
+    draw_text(
+        f"SCORE {score}",
+        FONT,
+        GOLD,
+        190,
+        hud_y + 12
+    )
 
-            color = (
-                int(105 - ratio * 35),
-                int(175 - ratio * 40),
-                int(220 - ratio * 45)
-            )
+    draw_text(
+        f"LIVES {lives}",
+        FONT,
+        RED,
+        370,
+        hud_y + 12
+    )
 
-            pygame.draw.rect(
-                screen,
-                color,
-                (0, y, WIDTH, 4)
-            )
+    draw_text(
+        f"KEY {'YES' if has_key else 'NO'}",
+        FONT,
+        GREEN if has_key else WHITE,
+        530,
+        hud_y + 12
+    )
 
-    def draw_clouds(self, camera):
-        for cloud in self.clouds:
-            x = int(
-                cloud["x"] - camera.x * 0.12
-            ) % (WIDTH + 150)
+    draw_text(
+        f"MAP: {current_theme}",
+        SMALL,
+        GOLD,
+        18,
+        hud_y + 52
+    )
 
-            y = int(
-                cloud["y"] - camera.y * 0.08
-            )
+    draw_text(
+        "WASD/ARROWS MOVE | SPACE SHOOT",
+        SMALL,
+        WHITE,
+        190,
+        hud_y + 52
+    )
 
-            size = cloud["size"]
+    draw_text(
+        f"CHECKPOINT: {checkpoint}",
+        SMALL,
+        GREEN,
+        600,
+        hud_y + 52
+    )
 
-            pygame.draw.circle(
-                screen,
-                (225, 235, 230),
-                (x, y),
-                size
-            )
+    # ==================================================
+    # ABILITY MENU
+    # ==================================================
 
-            pygame.draw.circle(
-                screen,
-                (230, 240, 235),
-                (x + size, y + 7),
-                int(size * 0.8)
-            )
+    if game_state == "choosing":
+        draw_ability_menu()
 
-            pygame.draw.circle(
-                screen,
-                (220, 235, 235),
-                (x - size, y + 10),
-                int(size * 0.7)
-            )
+    # ==================================================
+    # END SCREENS
+    # ==================================================
 
-    def draw_mountains(self, camera):
-        for mountain in self.mountains:
-            x = int(
-                mountain["x"] - camera.x * 0.22
-            )
-
-            width = mountain["width"]
-            height = mountain["height"]
-
-            x %= WIDTH + 400
-            x -= 200
-
-            pygame.draw.polygon(
-                screen,
-                (85, 130, 130),
-                [
-                    (x - width // 2, 560),
-                    (x, 560 - height),
-                    (x + width // 2, 560)
-                ]
-            )
-
-            pygame.draw.polygon(
-                screen,
-                (115, 155, 145),
-                [
-                    (x, 560 - height),
-                    (x + 25, 560 - height + 45),
-                    (x + width // 2, 560)
-                ]
-            )
-
-    def draw_far_forest(self, camera):
-        for i in range(20):
-            x = int(
-                i * 90 - camera.x * 0.38
-            ) % (WIDTH + 100)
-
-            y = 560
-
-            pygame.draw.rect(
-                screen,
-                (65, 90, 55),
-                (x - 5, y - 45, 10, 55)
-            )
-
-            pygame.draw.circle(
-                screen,
-                (45, 105, 65),
-                (x, y - 60),
-                32
-            )
-
-            pygame.draw.circle(
-                screen,
-                (55, 120, 65),
-                (x - 18, y - 48),
-                23
-            )
-
-    def draw_fog(self, camera):
-        fog = pygame.Surface(
+    if game_state in ("lost", "won_all"):
+        overlay = pygame.Surface(
             (WIDTH, HEIGHT),
             pygame.SRCALPHA
         )
 
-        fog.fill((210, 225, 215, 12))
-
-        screen.blit(fog, (0, 0))
-
-
-# ============================================================
-# COINS
-# ============================================================
-
-class Coin:
-    def __init__(self, x, y):
-        self.rect = pygame.Rect(x, y, 20, 20)
-
-        self.phase = random.random() * math.tau
-        self.collected = False
-
-    def update(self):
-        pass
-
-    def draw(self, camera):
-        if self.collected:
-            return
-
-        rect = camera.apply(self.rect)
-
-        bob = math.sin(
-            pygame.time.get_ticks() / 180 + self.phase
-        ) * 4
-
-        x = rect.centerx
-        y = int(rect.centery + bob)
-
-        pygame.draw.ellipse(
-            screen,
-            (160, 100, 20),
-            (x - 7, y - 10, 14, 20)
-        )
-
-        pygame.draw.ellipse(
-            screen,
-            YELLOW,
-            (x - 6, y - 10, 12, 20)
-        )
-
-        pygame.draw.line(
-            screen,
-            (255, 245, 150),
-            (x - 2, y - 6),
-            (x - 2, y + 5),
-            2
-        )
-
-
-# ============================================================
-# PLAYER
-# ============================================================
-
-class Player:
-    def __init__(self):
-        self.rect = pygame.Rect(
-            100,
-            450,
-            30,
-            44
-        )
-
-        self.x = float(self.rect.x)
-        self.y = float(self.rect.y)
-
-        self.vx = 0
-        self.vy = 0
-
-        self.speed = 4.5
-        self.jump_power = 13
-
-        self.health = 5
-        self.max_health = 5
-
-        self.damage = 1
-
-        self.facing = 1
-
-        self.on_ground = False
-        self.crouching = False
-
-        self.invincible = 0
-        self.attack_cooldown = 0
-
-        self.animation = 0
-        self.jump_bonus = 0
-
-        self.coins = 0
-        self.kills = 0
-
-        self.attack_animation = 0
-
-    def move_horizontal(self, tiles):
-        self.x += self.vx
-
-        self.rect.x = int(self.x)
-
-        for tile in tiles:
-            if not tile.solid:
-                continue
-
-            if self.rect.colliderect(tile.rect):
-                if self.vx > 0:
-                    self.rect.right = tile.rect.left
-
-                elif self.vx < 0:
-                    self.rect.left = tile.rect.right
-
-                self.x = float(self.rect.x)
-
-    def move_vertical(self, tiles):
-        self.y += self.vy
-
-        self.rect.y = int(self.y)
-
-        self.on_ground = False
-
-        for tile in tiles:
-            if not tile.solid:
-                continue
-
-            if self.rect.colliderect(tile.rect):
-                if self.vy > 0:
-                    self.rect.bottom = tile.rect.top
-                    self.on_ground = True
-
-                elif self.vy < 0:
-                    self.rect.top = tile.rect.bottom
-
-                self.vy = 0
-
-                self.y = float(self.rect.y)
-
-    def update(self, keys, tiles):
-        self.vx = 0
-
-        self.crouching = False
-
-        if keys[pygame.K_LEFT] or keys[pygame.K_a]:
-            self.vx = -self.speed
-            self.facing = -1
-
-        if keys[pygame.K_RIGHT] or keys[pygame.K_d]:
-            self.vx = self.speed
-            self.facing = 1
-
-        if keys[pygame.K_DOWN] or keys[pygame.K_s]:
-            self.crouching = True
-
-        if self.crouching and self.on_ground:
-            self.rect.height = 29
-
-        else:
-            self.rect.height = 44
-
-        self.vy += GRAVITY
-
-        self.vy = min(
-            self.vy,
-            MAX_FALL_SPEED
-        )
-
-        self.move_horizontal(tiles)
-        self.move_vertical(tiles)
-
-        if self.invincible > 0:
-            self.invincible -= 1
-
-        if self.attack_cooldown > 0:
-            self.attack_cooldown -= 1
-
-        if self.attack_animation > 0:
-            self.attack_animation -= 1
-
-        self.animation += 1
-
-    def jump(self):
-        if self.on_ground and not self.crouching:
-            self.vy = -self.jump_power - self.jump_bonus
-            self.on_ground = False
-
-    def damage_player(self, amount=1):
-        if self.invincible > 0:
-            return False
-
-        self.health -= amount
-
-        self.invincible = 90
-
-        self.vy = -5
-
-        return True
-
-    def heal(self, amount):
-        self.health = min(
-            self.max_health,
-            self.health + amount
-        )
-
-    def draw(self, camera):
-        rect = camera.apply(self.rect)
-
-        if self.invincible > 0 and self.invincible % 10 < 5:
-            return
-
-        self.draw_shadow(rect)
-
-        self.draw_body(rect)
-
-        self.draw_head(rect)
-
-        self.draw_legs(rect)
-
-        if self.attack_animation > 0:
-            self.draw_attack(rect)
-
-    def draw_shadow(self, rect):
-        pygame.draw.ellipse(
-            screen,
-            (20, 35, 25),
-            (
-                rect.x - 4,
-                rect.bottom - 4,
-                rect.width + 8,
-                7
-            )
-        )
-
-    def draw_body(self, rect):
-        pygame.draw.rect(
-            screen,
-            (45, 75, 115),
-            (
-                rect.x + 4,
-                rect.y + 16,
-                rect.width - 8,
-                rect.height - 21
-            ),
-            border_radius=5
-        )
-
-        pygame.draw.rect(
-            screen,
-            (70, 110, 160),
-            (
-                rect.x + 5,
-                rect.y + 18,
-                6,
-                15
-            )
-        )
-
-        pygame.draw.rect(
-            screen,
-            (95, 65, 40),
-            (
-                rect.x + 3,
-                rect.y + 28,
-                rect.width - 6,
-                5
-            )
-        )
-
-    def draw_head(self, rect):
-        pygame.draw.ellipse(
-            screen,
-            (190, 145, 105),
-            (
-                rect.x + 5,
-                rect.y + 1,
-                20,
-                21
-            )
-        )
-
-        pygame.draw.rect(
-            screen,
-            (65, 45, 35),
-            (
-                rect.x + 5,
-                rect.y + 1,
-                20,
-                7
-            ),
-            border_radius=4
-        )
-
-        eye_x = (
-            rect.x + 19
-            if self.facing > 0
-            else rect.x + 9
-        )
-
-        pygame.draw.circle(
-            screen,
-            WHITE,
-            (eye_x, rect.y + 12),
-            3
-        )
-
-        pygame.draw.circle(
-            screen,
-            BLACK,
-            (eye_x, rect.y + 12),
-            1
-        )
-
-    def draw_legs(self, rect):
-        movement = 0
-
-        if abs(self.vx) > 0:
-            movement = int(
-                math.sin(self.animation * 0.25) * 4
-            )
-
-        pygame.draw.rect(
-            screen,
-            (45, 40, 38),
-            (
-                rect.x + 5,
-                rect.bottom - 8,
-                8,
-                10 + movement
-            ),
-            border_radius=2
-        )
-
-        pygame.draw.rect(
-            screen,
-            (45, 40, 38),
-            (
-                rect.x + 17,
-                rect.bottom - 8,
-                8,
-                10 - movement
-            ),
-            border_radius=2
-        )
-
-    def draw_attack(self, rect):
-        direction = self.facing
-
-        start_x = rect.centerx + direction * 10
-        end_x = rect.centerx + direction * 42
-
-        pygame.draw.line(
-            screen,
-            (210, 220, 225),
-            (start_x, rect.centery),
-            (end_x, rect.centery - 5),
-            5
-        )
-
-
-# ============================================================
-# PROJECTILES
-# ============================================================
-
-class Projectile:
-    def __init__(self, x, y, vx, vy, kind, damage=1):
-        self.x = float(x)
-        self.y = float(y)
-
-        self.vx = vx
-        self.vy = vy
-
-        self.kind = kind
-        self.damage = damage
-
-        self.rect = pygame.Rect(
-            x,
-            y,
-            15,
-            15
-        )
-
-        self.life = 180
-
-    def update(self):
-        self.x += self.vx
-        self.y += self.vy
-
-        self.rect.center = (
-            int(self.x),
-            int(self.y)
-        )
-
-        self.life -= 1
-
-    def draw(self, camera):
-        rect = camera.apply(self.rect)
-
-        colors = {
-            "magic": PURPLE,
-            "arrow": (180, 145, 90),
-            "fire": ORANGE,
-            "poison": GREEN
-        }
-
-        color = colors.get(
-            self.kind,
-            WHITE
-        )
-
-        pygame.draw.circle(
-            screen,
-            color,
-            rect.center,
-            7
-        )
-
-        pygame.draw.circle(
-            screen,
-            WHITE,
-            rect.center,
-            3
-        )
-
-
-# ============================================================
-# ENEMIES
-# ============================================================
-
-class Enemy:
-    TYPES = (
-        "slime",
-        "archer",
-        "mage",
-        "poison",
-        "jumper",
-        "brute"
-    )
-
-    COLORS = {
-        "slime": (75, 200, 75),
-        "archer": (155, 110, 75),
-        "mage": (155, 75, 210),
-        "poison": (110, 190, 40),
-        "jumper": (230, 135, 45),
-        "brute": (145, 55, 55)
-    }
-
-    def __init__(self, x, y, kind, level):
-        self.kind = kind
-
-        sizes = {
-            "slime": (32, 26),
-            "archer": (30, 42),
-            "mage": (32, 42),
-            "poison": (32, 42),
-            "jumper": (32, 38),
-            "brute": (48, 52)
-        }
-
-        self.rect = pygame.Rect(
-            x,
-            y,
-            *sizes[kind]
-        )
-
-        self.x = float(x)
-        self.y = float(y)
-
-        self.level = level
-
-        self.health = 2 + level // 3
-        self.max_health = self.health
-
-        self.speed = 1.2 + level * 0.05
-
-        self.direction = random.choice((-1, 1))
-
-        self.timer = random.randint(60, 130)
-
-        self.vy = 0
-
-        self.points = 50 + level * 10
-
-        self.dead = False
-
-        self.animation = random.random() * 10
-
-        self.start_x = x
-
-        self.patrol_distance = random.randint(100, 220)
-
-    def update(self, player, projectiles, clouds):
-        self.timer -= 1
-
-        self.animation += 0.08
-
-        dx = player.rect.centerx - self.rect.centerx
-        dy = player.rect.centery - self.rect.centery
-
-        if self.kind == "slime":
-            self.update_slime(dx)
-
-        elif self.kind == "archer":
-            self.update_archer(dx, player, projectiles)
-
-        elif self.kind == "mage":
-            self.update_mage(dx, player, projectiles)
-
-        elif self.kind == "poison":
-            self.update_poison(dx, clouds)
-
-        elif self.kind == "jumper":
-            self.update_jumper(dx)
-
-        elif self.kind == "brute":
-            self.update_brute(dx)
-
-        self.rect.x = int(self.x)
-        self.rect.y = int(self.y)
-
-    def update_slime(self, dx):
-        if abs(dx) < 400:
-            self.direction = 1 if dx > 0 else -1
-
-        self.x += self.direction * self.speed
-
-        if (
-            self.x > self.start_x + self.patrol_distance
-            or self.x < self.start_x - self.patrol_distance
-        ):
-            self.direction *= -1
-
-    def update_archer(self, dx, player, projectiles):
-        if abs(dx) < 600 and self.timer <= 0:
-            direction = 1 if dx > 0 else -1
-
-            projectiles.append(
-                Projectile(
-                    self.rect.centerx,
-                    self.rect.centery,
-                    direction * 5,
-                    0,
-                    "arrow",
-                    1
-                )
-            )
-
-            self.timer = 120
-
-        if abs(dx) < 180:
-            self.x -= (1 if dx > 0 else -1) * self.speed
-
-    def update_mage(self, dx, player, projectiles):
-        if abs(dx) < 650 and self.timer <= 0:
-            direction = 1 if dx > 0 else -1
-
-            projectiles.append(
-                Projectile(
-                    self.rect.centerx,
-                    self.rect.centery,
-                    direction * 4,
-                    random.uniform(-1.5, 1.5),
-                    "fire",
-                    2
-                )
-            )
-
-            self.timer = 145
-
-    def update_poison(self, dx, clouds):
-        if abs(dx) < 420 and self.timer <= 0:
-            clouds.append(
-                PoisonCloud(
-                    self.rect.centerx - 35,
-                    self.rect.bottom - 10
-                )
-            )
-
-            self.timer = 180
-
-    def update_jumper(self, dx):
-        if abs(dx) < 500:
-            self.direction = 1 if dx > 0 else -1
-
-            self.x += self.direction * self.speed * 1.5
-
-            self.vy += GRAVITY
-
-            self.y += self.vy
-
-            if self.y >= 580:
-                self.y = 580
-                self.vy = 0
-
-            elif self.vy == 0:
-                self.vy = -11
-
-    def update_brute(self, dx):
-        if abs(dx) < 350:
-            self.direction = 1 if dx > 0 else -1
-
-            self.x += self.direction * self.speed * 0.5
-
-    def draw(self, camera):
-        rect = camera.apply(self.rect)
-
-        self.draw_shadow(rect)
-
-        self.draw_body(rect)
-
-        self.draw_eyes(rect)
-
-        self.draw_health(rect)
-
-    def draw_shadow(self, rect):
-        pygame.draw.ellipse(
-            screen,
-            (20, 30, 20),
-            (
-                rect.x - 4,
-                rect.bottom - 3,
-                rect.width + 8,
-                6
-            )
-        )
-
-    def draw_body(self, rect):
-        color = self.COLORS[self.kind]
-
-        if self.kind == "slime":
-            bounce = int(
-                abs(math.sin(self.animation)) * 5
-            )
-
-            pygame.draw.ellipse(
-                screen,
-                color,
-                (
-                    rect.x,
-                    rect.y + bounce,
-                    rect.width,
-                    rect.height - bounce
-                )
-            )
-
-            pygame.draw.ellipse(
-                screen,
-                random_color(color),
-                (
-                    rect.x + 7,
-                    rect.y + 5 + bounce,
-                    8,
-                    5
-                )
-            )
-
-        elif self.kind == "brute":
-            pygame.draw.rect(
-                screen,
-                color,
-                rect,
-                border_radius=7
-            )
-
-            pygame.draw.rect(
-                screen,
-                (95, 40, 40),
-                (
-                    rect.x + 5,
-                    rect.y + 20,
-                    rect.width - 10,
-                    8
-                )
-            )
-
-        else:
-            pygame.draw.rect(
-                screen,
-                color,
-                rect,
-                border_radius=5
-            )
-
-            pygame.draw.rect(
-                screen,
-                (45, 40, 40),
-                (
-                    rect.x + 5,
-                    rect.bottom - 12,
-                    rect.width - 10,
-                    8
-                )
-            )
-
-    def draw_eyes(self, rect):
-        if self.kind == "slime":
-            y = rect.y + 10
-        else:
-            y = rect.y + 12
-
-        pygame.draw.circle(
-            screen,
-            WHITE,
-            (rect.x + 9, y),
-            4
-        )
-
-        pygame.draw.circle(
-            screen,
-            WHITE,
-            (rect.right - 9, y),
-            4
-        )
-
-        pygame.draw.circle(
-            screen,
-            BLACK,
-            (rect.x + 9, y),
-            2
-        )
-
-        pygame.draw.circle(
-            screen,
-            BLACK,
-            (rect.right - 9, y),
-            2
-        )
-
-    def draw_health(self, rect):
-        pygame.draw.rect(
-            screen,
-            (45, 35, 35),
-            (
-                rect.x,
-                rect.y - 9,
-                rect.width,
-                5
-            )
-        )
-
-        draw_bar(
-            screen,
-            rect.x,
-            rect.y - 9,
-            rect.width,
-            5,
-            self.health,
-            self.max_health,
-            RED
-        )
-
-
-# ============================================================
-# POISON CLOUD
-# ============================================================
-
-class PoisonCloud:
-    def __init__(self, x, y):
-        self.rect = pygame.Rect(
-            x,
-            y,
-            75,
-            28
-        )
-
-        self.timer = 240
-        self.animation = 0
-
-    def update(self):
-        self.timer -= 1
-        self.animation += 1
-
-    def draw(self, camera):
-        rect = camera.apply(self.rect)
-
-        if self.timer < 50 and self.timer % 8 < 4:
-            return
-
-        pygame.draw.ellipse(
-            screen,
-            (70, 155, 35),
-            rect
-        )
-
-        pygame.draw.circle(
-            screen,
-            (100, 200, 45),
-            (rect.x + 20, rect.y + 8),
-            12
-        )
-
-        pygame.draw.circle(
-            screen,
-            (125, 225, 60),
-            (rect.x + 45, rect.y + 5),
-            13
-        )
-
-
-# ============================================================
-# ABILITIES
-# ============================================================
-
-class Ability:
-    DATA = [
-        ("STRONG ATTACK", "Increase weapon damage", 100, "damage"),
-        ("FAST MOVEMENT", "Increase movement speed", 80, "speed"),
-        ("EXTRA HEALTH", "Increase maximum health", 120, "health"),
-        ("HIGH JUMP", "Increase jump power", 90, "jump"),
-        ("QUICK ATTACK", "Reduce attack cooldown", 110, "attack"),
-        ("COIN BONUS", "Receive 10 coins", 70, "coins"),
-        ("SHIELD", "Temporary protection", 130, "shield"),
-        ("VITALITY", "Restore some health", 85, "heal"),
-        ("POWER JUMP", "Improve air mobility", 115, "air"),
-        ("BERSERKER", "Increase damage and speed", 180, "berserk")
-    ]
-
-    @classmethod
-    def choices(cls):
-        return random.sample(cls.DATA, 3)
-
-    @staticmethod
-    def apply(player, ability):
-        name, description, cost, kind = ability
-
-        if kind == "damage":
-            player.damage += 1
-
-        elif kind == "speed":
-            player.speed += 0.7
-
-        elif kind == "health":
-            player.max_health += 1
-            player.health += 1
-
-        elif kind == "jump":
-            player.jump_bonus += 2
-
-        elif kind == "attack":
-            player.attack_cooldown = 0
-
-        elif kind == "coins":
-            player.coins += 10
-
-        elif kind == "shield":
-            player.invincible = max(
-                player.invincible,
-                180
-            )
-
-        elif kind == "heal":
-            player.heal(2)
-
-        elif kind == "air":
-            player.jump_power += 1
-
-        elif kind == "berserk":
-            player.damage += 1
-            player.speed += 0.5
-
-
-# ============================================================
-# LEVEL GENERATOR
-# ============================================================
-
-class Level:
-    def __init__(self, number):
-        self.number = number
-
-        self.width = 4200 + number * 500
-        self.height = 900
-
-        self.tiles = []
-        self.decorations = []
-        self.enemies = []
-        self.coins = []
-
-        self.projectiles = []
-        self.clouds = []
-
-        self.particles = ParticleManager()
-
-        self.key = pygame.Rect(
-            self.width - 480,
-            530,
-            28,
-            28
-        )
-
-        self.exit = pygame.Rect(
-            self.width - 130,
-            500,
-            65,
-            120
-        )
-
-        self.checkpoints = []
-
-        self.generate()
-
-    def generate(self):
-        self.generate_ground()
-
-        self.generate_platforms()
-
-        self.generate_underground()
-
-        self.generate_decoration()
-
-        self.generate_coins()
-
-        self.generate_enemies()
-
-        self.generate_checkpoints()
-
-    def generate_ground(self):
-        for x in range(
-            0,
-            self.width,
-            TILE
-        ):
-            self.tiles.append(
-                Tile(
-                    x,
-                    620,
-                    "grass"
-                )
-            )
-
-            self.tiles.append(
-                Tile(
-                    x,
-                    652,
-                    "dirt"
-                )
-            )
-
-            self.tiles.append(
-                Tile(
-                    x,
-                    684,
-                    "dirt"
-                )
-            )
-
-    def generate_platforms(self):
-        sections = 20 + self.number * 2
-
-        for _ in range(sections):
-            x = random.randint(
-                250,
-                self.width - 450
-            )
-
-            y = random.randint(
-                330,
-                520
-            )
-
-            length = random.randint(3, 7)
-
-            for part in range(length):
-                self.tiles.append(
-                    Tile(
-                        x + part * TILE,
-                        y,
-                        "platform"
-                    )
-                )
-
-            if random.random() < 0.4:
-                self.decorations.append(
-                    Decoration(
-                        x + length * TILE // 2,
-                        y,
-                        "bush",
-                        "small"
-                    )
-                )
-
-    def generate_underground(self):
-        for x in range(
-            0,
-            self.width,
-            TILE
-        ):
-            if random.random() < 0.03:
-                continue
-
-            self.tiles.append(
-                Tile(
-                    x,
-                    716,
-                    "dirt"
-                )
-            )
-
-    def generate_decoration(self):
-        for _ in range(self.width // 110):
-            x = random.randint(
-                30,
-                self.width - 30
-            )
-
-            kind = random.choices(
-                [
-                    "tree",
-                    "bush",
-                    "rock",
-                    "mushroom",
-                    "grass",
-                    "stump"
-                ],
-                weights=[
-                    25,
-                    20,
-                    15,
-                    15,
-                    20,
-                    5
-                ]
-            )[0]
-
-            size = random.choice(
-                [
-                    "small",
-                    "medium",
-                    "large"
-                ]
-            )
-
-            if kind == "tree":
-                self.decorations.append(
-                    Decoration(
-                        x,
-                        620,
-                        kind,
-                        size
-                    )
-                )
-
-            elif kind == "bush":
-                self.decorations.append(
-                    Decoration(
-                        x,
-                        620,
-                        kind,
-                        size
-                    )
-                )
-
-            elif kind == "rock":
-                self.decorations.append(
-                    Decoration(
-                        x,
-                        620,
-                        kind,
-                        size
-                    )
-                )
-
-            else:
-                self.decorations.append(
-                    Decoration(
-                        x,
-                        620,
-                        kind,
-                        "small"
-                    )
-                )
-
-        self.generate_special_decorations()
-
-    def generate_special_decorations(self):
-        for _ in range(15):
-            x = random.randint(
-                100,
-                self.width - 200
-            )
-
-            self.decorations.append(
-                Decoration(
-                    x,
-                    620,
-                    "mushroom",
-                    "small"
-                )
-            )
-
-        for _ in range(12):
-            x = random.randint(
-                100,
-                self.width - 200
-            )
-
-            self.decorations.append(
-                Decoration(
-                    x,
-                    620,
-                    "rock",
-                    random.choice(
-                        ["small", "medium"]
-                    )
-                )
-            )
-
-    def generate_coins(self):
-        amount = 25 + self.number * 5
-
-        for _ in range(amount):
-            x = random.randint(
-                180,
-                self.width - 220
-            )
-
-            y = random.choice(
-                [
-                    430,
-                    470,
-                    510,
-                    550,
-                    570
-                ]
-            )
-
-            self.coins.append(
-                Coin(x, y)
-            )
-
-    def generate_enemies(self):
-        amount = 10 + self.number * 3
-
-        for _ in range(amount):
-            x = random.randint(
-                500,
-                self.width - 300
-            )
-
-            kind = random.choice(
-                Enemy.TYPES
-            )
-
-            self.enemies.append(
-                Enemy(
-                    x,
-                    580,
-                    kind,
-                    self.number
-                )
-            )
-
-    def generate_checkpoints(self):
-        for x in range(
-            1200,
-            self.width - 700,
-            1100
-        ):
-            self.checkpoints.append(
-                pygame.Rect(
-                    x,
-                    540,
-                    24,
-                    80
-                )
-            )
-
-    def draw(self, camera):
-        self.draw_tiles(camera)
-
-        self.draw_decorations(camera)
-
-        self.draw_coins(camera)
-
-        self.draw_checkpoints(camera)
-
-    def draw_tiles(self, camera):
-        for tile in self.tiles:
-            tile.draw(camera)
-
-    def draw_decorations(self, camera):
-        for decoration in self.decorations:
-            decoration.draw(camera)
-
-    def draw_coins(self, camera):
-        for coin in self.coins:
-            coin.draw(camera)
-
-    def draw_checkpoints(self, camera):
-        for checkpoint in self.checkpoints:
-            rect = camera.apply(checkpoint)
-
-            pygame.draw.rect(
-                screen,
-                (100, 70, 40),
-                (rect.x + 8, rect.y, 7, rect.height)
-            )
-
-            pygame.draw.polygon(
-                screen,
-                YELLOW,
-                [
-                    (rect.x + 15, rect.y),
-                    (rect.x + 45, rect.y + 10),
-                    (rect.x + 15, rect.y + 25)
-                ]
-            )
-
-
-# ============================================================
-# HUD
-# ============================================================
-
-class HUD:
-    def draw(self, game):
-        pygame.draw.rect(
-            screen,
-            (15, 21, 25),
-            (0, 0, WIDTH, 75)
-        )
-
-        pygame.draw.line(
-            screen,
-            (80, 95, 85),
-            (0, 74),
-            (WIDTH, 74),
-            1
-        )
-
-        draw_text(
-            screen,
-            f"LEVEL {game.level.number}",
-            20,
-            10,
-            YELLOW
-        )
-
-        draw_text(
-            screen,
-            f"SCORE {game.score}",
-            210,
-            10,
-            GREEN
-        )
-
-        draw_text(
-            screen,
-            f"COINS {game.player.coins}",
-            390,
-            10,
-            YELLOW
-        )
-
-        draw_text(
-            screen,
-            f"KILLS {game.player.kills}",
-            570,
-            10,
-            ORANGE
-        )
-
-        draw_text(
-            screen,
-            f"HP {game.player.health}/{game.player.max_health}",
-            790,
-            10,
-            RED
-        )
-
-        draw_bar(
-            screen,
-            790,
-            38,
-            150,
-            8,
-            game.player.health,
-            game.player.max_health,
-            RED
-        )
-
-        draw_text(
-            screen,
-            "A/D MOVE",
-            20,
-            46,
-            WHITE,
-            SMALL
-        )
-
-        draw_text(
-            screen,
-            "SPACE JUMP",
-            140,
-            46,
-            WHITE,
-            SMALL
-        )
-
-        draw_text(
-            screen,
-            "X ATTACK",
-            275,
-            46,
-            WHITE,
-            SMALL
-        )
-
-        draw_text(
-            screen,
-            "ESC MENU",
-            395,
-            46,
-            WHITE,
-            SMALL
-        )
-
-        draw_text(
-            screen,
-            "R RESTART",
-            515,
-            46,
-            WHITE,
-            SMALL
-        )
-
-
-# ============================================================
-# MENUS
-# ============================================================
-
-class Menu:
-    def draw_background(self, background):
-        background.draw(
-            Camera(),
-            None
-        )
-
-    def draw(self):
-        overlay = create_surface(
-            WIDTH,
-            HEIGHT,
-            (5, 12, 15, 185)
-        )
-
-        screen.blit(
-            overlay,
-            (0, 0)
-        )
-
-        pygame.draw.rect(
-            screen,
-            (30, 45, 40),
-            (260, 145, 580, 400),
-            border_radius=15
-        )
-
-        pygame.draw.rect(
-            screen,
-            (110, 140, 95),
-            (260, 145, 580, 400),
-            2,
-            border_radius=15
-        )
-
-        centered_text(
-            screen,
-            "DUNGEON ESCAPE",
-            195,
-            YELLOW,
-            BIG
-        )
-
-        centered_text(
-            screen,
-            "FOREST EDITION",
-            265,
-            GREEN,
-            MEDIUM
-        )
-
-        centered_text(
-            screen,
-            "ENTER  -  START GAME",
-            365,
-            WHITE
-        )
-
-        centered_text(
-            screen,
-            "ESC  -  EXIT",
-            420,
-            WHITE
-        )
-
-        centered_text(
-            screen,
-            "A/D: MOVE     SPACE: JUMP     X: ATTACK",
-            485,
-            (170, 185, 170),
-            SMALL
-        )
-
-
-class AbilityMenu:
-    def draw(self, game):
-        overlay = create_surface(
-            WIDTH,
-            HEIGHT,
-            (5, 10, 15, 230)
-        )
-
-        screen.blit(
-            overlay,
-            (0, 0)
-        )
-
-        centered_text(
-            screen,
-            "CHOOSE YOUR ABILITY",
-            90,
-            PURPLE,
-            BIG
-        )
-
-        centered_text(
-            screen,
-            f"AVAILABLE SCORE: {game.score}",
-            165,
-            YELLOW
-        )
-
-        for index, ability in enumerate(game.abilities):
-            name, description, cost, kind = ability
-
-            y = 230 + index * 110
-
-            rect = pygame.Rect(
-                185,
-                y,
-                730,
-                85
-            )
-
-            pygame.draw.rect(
-                screen,
-                (30, 42, 48),
-                rect,
-                border_radius=10
-            )
-
-            pygame.draw.rect(
-                screen,
-                PURPLE,
-                (rect.x, rect.y, 6, rect.height),
-                border_radius=5
+        overlay.fill((5, 7, 15, 215))
+        screen.blit(overlay, (0, 0))
+
+        if game_state == "lost":
+            draw_text(
+                "RUN OVER",
+                BIG,
+                RED,
+                WIDTH // 2,
+                HEIGHT // 2 - 60,
+                center=True
             )
 
             draw_text(
-                screen,
-                f"{index + 1}. {name}",
-                rect.x + 25,
-                rect.y + 10,
+                f"You reached level {level}",
+                FONT,
                 WHITE,
-                MEDIUM
+                WIDTH // 2,
+                HEIGHT // 2 - 12,
+                center=True
             )
 
             draw_text(
-                screen,
-                description,
-                rect.x + 25,
-                rect.y + 52,
-                BLUE,
-                SMALL
+                f"Checkpoint: level {checkpoint}",
+                FONT,
+                GREEN,
+                WIDTH // 2,
+                HEIGHT // 2 + 24,
+                center=True
             )
 
             draw_text(
-                screen,
-                f"{cost} POINTS",
-                rect.right - 160,
-                rect.y + 30,
-                YELLOW
+                "R: New run   C: Continue checkpoint",
+                SMALL,
+                WHITE,
+                WIDTH // 2,
+                HEIGHT // 2 + 65,
+                center=True
             )
 
-        centered_text(
-            screen,
-            "0 - SKIP",
-            585,
-            WHITE
-        )
-
-
-class GameOver:
-    def draw(self, game):
-        overlay = create_surface(
-            WIDTH,
-            HEIGHT,
-            (0, 0, 0, 225)
-        )
-
-        screen.blit(
-            overlay,
-            (0, 0)
-        )
-
-        centered_text(
-            screen,
-            "GAME OVER",
-            180,
-            RED,
-            BIG
-        )
-
-        centered_text(
-            screen,
-            f"FINAL SCORE: {game.score}",
-            285,
-            YELLOW,
-            MEDIUM
-        )
-
-        centered_text(
-            screen,
-            f"LEVEL REACHED: {game.level.number}",
-            340,
-            WHITE
-        )
-
-        centered_text(
-            screen,
-            f"COINS COLLECTED: {game.player.coins}",
-            385,
-            YELLOW
-        )
-
-        centered_text(
-            screen,
-            "ENTER - RESTART",
-            465,
-            GREEN
-        )
-
-        centered_text(
-            screen,
-            "ESC - EXIT",
-            515,
-            WHITE
-        )
-
-
-# ============================================================
-# GAME
-# ============================================================
-
-class Game:
-    def __init__(self):
-        self.player = Player()
-
-        self.level = Level(1)
-
-        self.camera = Camera()
-
-        self.background = Background()
-
-        self.hud = HUD()
-
-        self.menu = Menu()
-
-        self.ability_menu = AbilityMenu()
-
-        self.game_over_menu = GameOver()
-
-        self.state = "menu"
-
-        self.score = 0
-
-        self.has_key = False
-
-        self.abilities = Ability.choices()
-
-        self.records = load_json(
-            RECORD_PATH,
-            []
-        )
-
-        self.best = load_json(
-            SAVE_PATH,
-            {
-                "best_score": 0,
-                "best_level": 1,
-                "total_coins": 0
-            }
-        )
-
-        self.message = ""
-
-        self.message_timer = 0
-
-        self.checkpoint_x = 100
-
-        self.level_time = 0
-
-        self.pause_state = False
-
-    # --------------------------------------------------------
-    # START
-    # --------------------------------------------------------
-
-    def start(self):
-        self.state = "ability"
-
-        self.abilities = Ability.choices()
-
-    # --------------------------------------------------------
-    # RESTART
-    # --------------------------------------------------------
-
-    def restart(self):
-        self.__init__()
-
-        self.state = "ability"
-
-    # --------------------------------------------------------
-    # NEXT LEVEL
-    # --------------------------------------------------------
-
-    def start_level(self):
-        self.level = Level(
-            self.level.number + 1
-        )
-
-        self.player.rect.x = 100
-        self.player.rect.y = 450
-
-        self.player.x = float(
-            self.player.rect.x
-        )
-
-        self.player.y = float(
-            self.player.rect.y
-        )
-
-        self.player.vx = 0
-        self.player.vy = 0
-
-        self.has_key = False
-
-        self.abilities = Ability.choices()
-
-        self.checkpoint_x = 100
-
-        self.camera.x = 0
-
-        self.state = "ability"
-
-        self.message = "NEW LEVEL"
-
-        self.message_timer = 120
-
-    # --------------------------------------------------------
-    # RECORDS
-    # --------------------------------------------------------
-
-    def save_record(self):
-        record = {
-            "score": self.score,
-            "level": self.level.number,
-            "coins": self.player.coins,
-            "kills": self.player.kills
-        }
-
-        self.records.append(record)
-
-        self.records.sort(
-            key=lambda item: item["score"],
-            reverse=True
-        )
-
-        self.records = self.records[:20]
-
-        save_json(
-            RECORD_PATH,
-            self.records
-        )
-
-        self.best["best_score"] = max(
-            self.best.get("best_score", 0),
-            self.score
-        )
-
-        self.best["best_level"] = max(
-            self.best.get("best_level", 1),
-            self.level.number
-        )
-
-        self.best["total_coins"] = (
-            self.best.get("total_coins", 0)
-            + self.player.coins
-        )
-
-        save_json(
-            SAVE_PATH,
-            self.best
-        )
-
-    # --------------------------------------------------------
-    # ATTACK
-    # --------------------------------------------------------
-
-    def shoot(self):
-        if self.player.attack_cooldown > 0:
-            return
-
-        self.player.attack_cooldown = 20
-
-        self.player.attack_animation = 10
-
-        direction = self.player.facing
-
-        self.level.projectiles.append(
-            Projectile(
-                self.player.rect.centerx + direction * 15,
-                self.player.rect.centery,
-                direction * 9,
-                0,
-                "magic",
-                self.player.damage
-            )
-        )
-
-    # --------------------------------------------------------
-    # PROJECTILES
-    # --------------------------------------------------------
-
-    def update_projectiles(self):
-        for projectile in self.level.projectiles:
-            projectile.update()
-
-            if projectile.kind != "magic":
-                if projectile.rect.colliderect(
-                    self.player.rect
-                ):
-                    if self.player.damage_player(
-                        projectile.damage
-                    ):
-                        self.camera.shake = 5
-
-                    projectile.life = 0
-
-            else:
-                for enemy in self.level.enemies:
-                    if enemy.dead:
-                        continue
-
-                    if projectile.rect.colliderect(
-                        enemy.rect
-                    ):
-                        enemy.health -= projectile.damage
-
-                        projectile.life = 0
-
-                        self.level.particles.add(
-                            enemy.rect.centerx,
-                            enemy.rect.centery,
-                            PURPLE,
-                            8
-                        )
-
-                        if enemy.health <= 0:
-                            self.kill_enemy(enemy)
-
-                        break
-
-        self.level.projectiles = [
-            projectile
-            for projectile in self.level.projectiles
-            if (
-                projectile.life > 0
-                and -100 < projectile.x < self.level.width + 100
-                and -100 < projectile.y < self.level.height + 100
-            )
-        ]
-
-    # --------------------------------------------------------
-    # KILL ENEMY
-    # --------------------------------------------------------
-
-    def kill_enemy(self, enemy):
-        if enemy.dead:
-            return
-
-        enemy.dead = True
-
-        self.score += enemy.points
-
-        self.player.kills += 1
-
-        self.level.particles.add(
-            enemy.rect.centerx,
-            enemy.rect.centery,
-            Enemy.COLORS[enemy.kind],
-            18,
-            5
-        )
-
-        if random.random() < 0.35:
-            self.level.coins.append(
-                Coin(
-                    enemy.rect.centerx,
-                    enemy.rect.centery
-                )
+        else:
+            draw_text(
+                "DUNGEON MASTER!",
+                BIG,
+                GOLD,
+                WIDTH // 2,
+                HEIGHT // 2 - 50,
+                center=True
             )
 
-    # --------------------------------------------------------
-    # CLOUDS
-    # --------------------------------------------------------
-
-    def update_clouds(self):
-        for cloud in self.level.clouds:
-            cloud.update()
-
-            if cloud.rect.colliderect(
-                self.player.rect
-            ):
-                self.player.damage_player()
-
-        self.level.clouds = [
-            cloud
-            for cloud in self.level.clouds
-            if cloud.timer > 0
-        ]
-
-    # --------------------------------------------------------
-    # ENEMIES
-    # --------------------------------------------------------
-
-    def update_enemies(self):
-        for enemy in self.level.enemies:
-            if enemy.dead:
-                continue
-
-            enemy.update(
-                self.player,
-                self.level.projectiles,
-                self.level.clouds
-            )
-
-            if enemy.rect.colliderect(
-                self.player.rect
-            ):
-                if self.player.damage_player():
-                    self.camera.shake = 6
-
-        self.level.enemies = [
-            enemy
-            for enemy in self.level.enemies
-            if not enemy.dead
-        ]
-
-    # --------------------------------------------------------
-    # COINS
-    # --------------------------------------------------------
-
-    def update_coins(self):
-        for coin in self.level.coins[:]:
-            if coin.rect.colliderect(
-                self.player.rect
-            ):
-                self.level.coins.remove(coin)
-
-                self.score += 10
-
-                self.player.coins += 1
-
-                self.level.particles.add(
-                    coin.rect.centerx,
-                    coin.rect.centery,
-                    YELLOW,
-                    8
-                )
-
-    # --------------------------------------------------------
-    # KEY
-    # --------------------------------------------------------
-
-    def update_key(self):
-        if self.has_key:
-            return
-
-        if self.level.key.colliderect(
-            self.player.rect
-        ):
-            self.has_key = True
-
-            self.score += 100
-
-            self.message = "KEY COLLECTED"
-
-            self.message_timer = 120
-
-            self.level.particles.add(
-                self.level.key.centerx,
-                self.level.key.centery,
-                YELLOW,
-                20
-            )
-
-    # --------------------------------------------------------
-    # EXIT
-    # --------------------------------------------------------
-
-    def update_exit(self):
-        if not self.has_key:
-            return
-
-        if self.level.exit.colliderect(
-            self.player.rect
-        ):
-            self.score += 250
-
-            self.start_level()
-
-    # --------------------------------------------------------
-    # CHECKPOINT
-    # --------------------------------------------------------
-
-    def update_checkpoints(self):
-        for checkpoint in self.level.checkpoints:
-            if checkpoint.colliderect(
-                self.player.rect
-            ):
-                if checkpoint.x > self.checkpoint_x:
-                    self.checkpoint_x = checkpoint.x
-
-                    self.message = "CHECKPOINT SAVED"
-
-                    self.message_timer = 100
-
-                    self.score += 25
-
-    # --------------------------------------------------------
-    # PARTICLES
-    # --------------------------------------------------------
-
-    def update_particles(self):
-        self.level.particles.update()
-
-    # --------------------------------------------------------
-    # GAME UPDATE
-    # --------------------------------------------------------
-
-    def update(self):
-        if self.state != "playing":
-            return
-
-        keys = pygame.key.get_pressed()
-
-        self.level_time += 1
-
-        self.player.update(
-            keys,
-            self.level.tiles
-        )
-
-        if (
-            keys[pygame.K_SPACE]
-            or keys[pygame.K_w]
-            or keys[pygame.K_UP]
-        ):
-            if self.player.on_ground:
-                self.player.jump()
-
-        if keys[pygame.K_x] or keys[pygame.K_j]:
-            self.shoot()
-
-        self.background.update()
-
-        self.update_enemies()
-
-        self.update_projectiles()
-
-        self.update_clouds()
-
-        self.update_coins()
-
-        self.update_key()
-
-        self.update_exit()
-
-        self.update_checkpoints()
-
-        self.update_particles()
-
-        self.camera.follow(
-            self.player.rect,
-            self.level.width,
-            self.level.height
-        )
-
-        if self.message_timer > 0:
-            self.message_timer -= 1
-
-        if self.player.rect.top > self.level.height:
-            self.player.health = 0
-
-        if self.player.health <= 0:
-            self.save_record()
-
-            self.state = "lost"
-
-    # --------------------------------------------------------
-    # BACKGROUND DRAW
-    # --------------------------------------------------------
-
-    def draw_background(self):
-        self.background.draw(
-            self.camera,
-            self.level
-        )
-
-    # --------------------------------------------------------
-    # KEY DRAW
-    # --------------------------------------------------------
-
-    def draw_key(self):
-        if self.has_key:
-            return
-
-        rect = self.camera.apply(
-            self.level.key
-        )
-
-        pygame.draw.circle(
-            screen,
-            YELLOW,
-            (rect.centerx, rect.centery - 5),
-            9,
-            4
-        )
-
-        pygame.draw.rect(
-            screen,
-            YELLOW,
-            (
-                rect.centerx - 2,
-                rect.centery,
-                5,
-                15
-            )
-        )
-
-        pygame.draw.rect(
-            screen,
-            ORANGE,
-            (
-                rect.centerx + 2,
-                rect.centery + 7,
-                8,
-                3
-            )
-        )
-
-    # --------------------------------------------------------
-    # EXIT DRAW
-    # --------------------------------------------------------
-
-    def draw_exit(self):
-        rect = self.camera.apply(
-            self.level.exit
-        )
-
-        color = GREEN if self.has_key else RED
-
-        pygame.draw.rect(
-            screen,
-            (55, 40, 30),
-            rect,
-            border_radius=5
-        )
-
-        pygame.draw.rect(
-            screen,
-            color,
-            rect,
-            4,
-            border_radius=5
-        )
-
-        pygame.draw.rect(
-            screen,
-            (25, 30, 32),
-            (
-                rect.x + 9,
-                rect.y + 10,
-                rect.width - 18,
-                rect.height - 10
-            ),
-            border_radius=4
-        )
-
-        pygame.draw.circle(
-            screen,
-            YELLOW,
-            (
-                rect.centerx + 10,
-                rect.centery
-            ),
-            4
-        )
-
-        if self.has_key:
-            pygame.draw.circle(
-                screen,
+            draw_text(
+                "You completed all 20 levels!",
+                FONT,
                 GREEN,
-                (
-                    rect.centerx,
-                    rect.y - 15
-                ),
-                8
+                WIDTH // 2,
+                HEIGHT // 2 + 10,
+                center=True
             )
 
-    # --------------------------------------------------------
-    # WORLD DRAW
-    # --------------------------------------------------------
-
-    def draw_world(self):
-        self.draw_background()
-
-        self.level.draw(
-            self.camera
-        )
-
-        self.draw_key()
-
-        self.draw_exit()
-
-        for cloud in self.level.clouds:
-            cloud.draw(self.camera)
-
-        for projectile in self.level.projectiles:
-            projectile.draw(self.camera)
-
-        for enemy in self.level.enemies:
-            enemy.draw(self.camera)
-
-        self.level.particles.draw(
-            self.camera
-        )
-
-        self.player.draw(
-            self.camera
-        )
-
-        self.hud.draw(self)
-
-        if self.has_key:
-            draw_panel(
-                screen,
-                pygame.Rect(
-                    WIDTH // 2 - 190,
-                    85,
-                    380,
-                    36
-                ),
-                (20, 70, 35),
-                220
+            draw_text(
+                "Press R to start a new run",
+                SMALL,
+                WHITE,
+                WIDTH // 2,
+                HEIGHT // 2 + 55,
+                center=True
             )
 
-            centered_text(
-                screen,
-                "KEY FOUND - REACH THE EXIT",
-                93,
-                GREEN,
-                SMALL
-            )
-
-        if self.message_timer > 0:
-            draw_panel(
-                screen,
-                pygame.Rect(
-                    WIDTH // 2 - 140,
-                    145,
-                    280,
-                    45
-                )
-            )
-
-            centered_text(
-                screen,
-                self.message,
-                157,
-                YELLOW
-            )
-
-    # --------------------------------------------------------
-    # MAIN DRAW
-    # --------------------------------------------------------
-
-    def draw(self):
-        if self.state == "menu":
-            self.draw_background()
-
-            self.menu.draw()
-
-        elif self.state == "ability":
-            self.draw_world()
-
-            self.ability_menu.draw(self)
-
-        elif self.state == "playing":
-            self.draw_world()
-
-        elif self.state == "lost":
-            self.draw_world()
-
-            self.game_over_menu.draw(self)
-
-        pygame.display.flip()
-
-    # --------------------------------------------------------
-    # EVENTS
-    # --------------------------------------------------------
-
-    def handle_event(self, event):
-        if event.type == pygame.KEYDOWN:
-
-            if self.state == "menu":
-                self.handle_menu_event(event)
-
-            elif self.state == "ability":
-                self.handle_ability_event(event)
-
-            elif self.state == "playing":
-                self.handle_playing_event(event)
-
-            elif self.state == "lost":
-                self.handle_game_over_event(event)
-
-    # --------------------------------------------------------
-    # MENU EVENTS
-    # --------------------------------------------------------
-
-    def handle_menu_event(self, event):
-        if event.key == pygame.K_RETURN:
-            self.start()
-
-        elif event.key == pygame.K_ESCAPE:
-            pygame.quit()
-            sys.exit()
-
-    # --------------------------------------------------------
-    # ABILITY EVENTS
-    # --------------------------------------------------------
-
-    def handle_ability_event(self, event):
-        if event.key in (
-            pygame.K_1,
-            pygame.K_2,
-            pygame.K_3
-        ):
-            index = event.key - pygame.K_1
-
-            ability = self.abilities[index]
-
-            if self.score >= ability[2]:
-                self.score -= ability[2]
-
-                Ability.apply(
-                    self.player,
-                    ability
-                )
-
-            self.state = "playing"
-
-        elif event.key == pygame.K_0:
-            self.state = "playing"
-
-        elif event.key == pygame.K_ESCAPE:
-            self.state = "menu"
-
-    # --------------------------------------------------------
-    # PLAYING EVENTS
-    # --------------------------------------------------------
-
-    def handle_playing_event(self, event):
-        if event.key == pygame.K_ESCAPE:
-            self.state = "menu"
-
-        elif event.key == pygame.K_SPACE:
-            self.player.jump()
-
-        elif event.key == pygame.K_r:
-            self.reset_current_level()
-
-        elif event.key in (
-            pygame.K_x,
-            pygame.K_j
-        ):
-            self.shoot()
-
-    # --------------------------------------------------------
-    # RESET CURRENT LEVEL
-    # --------------------------------------------------------
-
-    def reset_current_level(self):
-        self.level = Level(
-            self.level.number
-        )
-
-        self.player.rect.x = self.checkpoint_x
-
-        self.player.rect.y = 450
-
-        self.player.x = float(
-            self.player.rect.x
-        )
-
-        self.player.y = float(
-            self.player.rect.y
-        )
-
-        self.player.vx = 0
-        self.player.vy = 0
-
-        self.has_key = False
-
-    # --------------------------------------------------------
-    # GAME OVER EVENTS
-    # --------------------------------------------------------
-
-    def handle_game_over_event(self, event):
-        if event.key == pygame.K_RETURN:
-            self.restart()
-
-        elif event.key == pygame.K_ESCAPE:
-            pygame.quit()
-            sys.exit()
-
-    # --------------------------------------------------------
-    # MAIN LOOP
-    # --------------------------------------------------------
-
-    def run(self):
-        running = True
-
-        while running:
-            clock.tick(FPS)
-
-            for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    running = False
-
-                self.handle_event(event)
-
-            self.update()
-
-            self.draw()
-
-        pygame.quit()
-        sys.exit()
-
-
-# ============================================================
-# INITIALIZATION
-# ============================================================
-
-def main():
-    os.makedirs(
-        "assets",
-        exist_ok=True
-    )
-
-    game = Game()
-
-    game.run()
-
-
-# ============================================================
-# ENTRY POINT
-# ============================================================
-
-if __name__ == "__main__":
-    main()
+    pygame.display.flip()
