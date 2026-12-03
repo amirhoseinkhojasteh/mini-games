@@ -101,8 +101,10 @@ python-games/
 A 2D Dungeon Adventure Game where you explore dangerous dungeons, fight different enemies, collect coins, purchase upgrades, and survive through 20 challenging levels.
 
 ## 📸 Game Preview
+![Dungeon Escape](images/dungeon-escape.png)
 
-<!-- Add your gameplay screenshots here -->
+
+![Dungeon Escape](images/dungeon-escape2.png)
 
 ## ✨ Features
 
