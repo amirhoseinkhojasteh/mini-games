@@ -98,65 +98,76 @@ python-games/
 
 ## ⚔️ Dungeon Escape
 
-A 2D Dark Fantasy Platformer where you explore dangerous worlds, fight enemies, collect coins, unlock abilities, and survive through challenging levels.
+A 2D Dungeon Adventure Game where you explore dangerous dungeons, fight different enemies, collect coins, purchase upgrades, and survive through 20 challenging levels.
 
 ## 📸 Game Preview
 
-<!-- Add your gameplay screenshot here -->
+<!-- Add your gameplay screenshots here -->
 
 ## ✨ Features
 
-- 🌍 Procedurally Generated Levels
-- 👾 6 Different Enemy Types
-- ⚔️ Magic Combat System
-- 🪙 Coin Collection System
-- ❤️ Health & Damage System
+- 🌍 20 Challenging Levels
+- 🏜️ 5 Different Environment Themes
+- 👹 Multiple Enemy Types
+- ⚔️ Directional Shooting System
+- 🪙 Coin & Score Collection
+- ❤️ Health & Lives System
 - 🔑 Key & Exit System
-- ⚡ Ability & Upgrade System
-- 🎯 Score & Leaderboard System
-- 🌳 Environment & Nature Decorations
-- 💥 Particle Effects
-- 💾 Save System
-- 📷 Camera Follow System
+- ⚡ Upgrade & Ability Shop
+- 🎯 Enemy AI & Pathfinding
+- 💥 Enemy Projectiles & Attack Zones
+- 💾 Save & Checkpoint System
+- 🏆 Best Level & High Score Tracking
+
+## 🌎 World Themes
+
+- Desert
+- Forest
+- Cave
+- Ice
+- Ruins
 
 ## 👹 Enemies
 
 - Slime
 - Archer
-- Mage
+- Fire Mage
 - Poisoner
 - Jumper
 - Brute
+- Demon
 
-## ⚡ Abilities
+## ⚡ Abilities & Upgrades
 
-- Strong Attack
-- Fast Movement
-- Extra Health
-- High Jump
-- Quick Attack
-- Coin Bonus
-- Shield
+- Power Shot
+- Fast Runner
+- Rapid Fire
+- Double Shot
+- Extra Life
 
 ## 🕹️ How to Play
 
-Explore the dungeon, defeat enemies, collect coins, and find the hidden key to unlock the exit.
+Explore each dungeon, defeat enemies, collect coins, and find the hidden key.
 
-Survive each level and become stronger by choosing new abilities.
+Clear the enemies and unlock the exit to advance to the next level.
+
+Use your collected score to purchase upgrades and become stronger.
+
+Reach level 20 and complete your adventure!
 
 ## ⌨️ Controls
 
 | Key | Action |
-|:---:|---|
-| ← → | Move |
-| SPACE / ↑ | Jump |
-| ↓ | Crouch |
-| X | Attack |
-| R | Restart Level |
-| ESC | Return to Menu |
-| ENTER | Start Game |
-| 1 / 2 / 3 | Choose Ability |
-| 0 | Skip Ability |
+|---|---|
+| ↑ ↓ ← → | Move in Four Directions |
+| W A S D | Move in Four Directions |
+| SPACE | Shoot |
+| X | Shoot |
+| 1 / 2 / 3 | Purchase Ability |
+| ENTER | Continue / Skip Ability Selection |
+| C | Return to Checkpoint |
+| R | Start a New Run |
+| ESC | Exit Game |
 
 ## 🛠️ Requirements
 
@@ -182,28 +193,12 @@ python main.py
 ```text
 Dungeon-Escape/
 │
-├── assets/
-│   ├── player.png
-│   ├── slime.png
-│   ├── archer.png
-│   ├── mage.png
-│   ├── poison.png
-│   ├── jumper.png
-│   ├── brute.png
-│   ├── tileset.png
-│   ├── background.png
-│   ├── coin.png
-│   ├── heart.png
-│   ├── key.png
-│   └── exit.png
-│
 ├── main.py
 ├── savegame.json
-├── leaderboard.json
 ├── README.md
 └── .gitignore
 ```
 
 ---
 
-**Made with ❤️ using Python and Pygame.**
+Made with ❤️ using Python and Pygame.
